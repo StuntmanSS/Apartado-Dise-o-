@@ -1,0 +1,1471 @@
+PROMPT MAESTRO — SHITBID AUTOSUBASTAS
+
+Desarrollo del prototipo visual y navegable del proceso completo de publicación de vehículos
+
+Quiero que desarrolles el proceso completo de publicación de vehículos para SHITBID AUTOSUBASTAS, utilizando el proyecto y el prototipo existente como punto de partida.
+
+No quiero una web genérica de compraventa. Quiero reproducir el funcionamiento, la estructura y la identidad que se describen a continuación.
+
+El objetivo es construir un prototipo visual y navegable, coherente y completo, que permita recorrer el proceso de publicación de principio a fin.
+
+No conectes todavía bases de datos, Firebase, APIs, proveedores externos, sistemas de pago ni servicios de terceros. Todo debe funcionar de manera simulada con datos locales ficticios.
+
+---
+
+1. FLUJO DE ACCESO A LA PUBLICACIÓN
+
+Este flujo es obligatorio y debe implementarse antes de construir los formularios.
+
+1.1. Acceso restringido a usuarios verificados
+
+La función de publicar vehículos estará disponible únicamente para usuarios cuyo estado de cuenta sea «Verificado».
+
+En el prototipo, simular tres estados de usuario:
+
+- Verificado.
+- Pendiente de verificación.
+- No verificado.
+
+Solo el usuario con estado «Verificado» podrá iniciar una publicación.
+
+Si un usuario no verificado intenta acceder, mostrar un aviso indicando que debe completar la verificación de su cuenta antes de poder publicar.
+
+No implementar verificación real de DNI ni conectar servicios externos. La verificación será exclusivamente simulada.
+
+1.2. Botón para añadir un vehículo
+
+En la zona de usuario debe existir un botón claramente visible:
+
++ AÑADIR VEHÍCULO
+
+También puede utilizarse «SUBIR VEHÍCULO», pero debe existir una única acción funcional para iniciar una publicación.
+
+Al pulsarlo:
+
+- Si el usuario está verificado, abrir la pantalla de selección de categoría.
+- Si no está verificado, mostrar el aviso de verificación pendiente y bloquear el acceso al proceso.
+
+Este botón inicia una publicación nueva. No debe confundirse con la edición de un anuncio existente.
+
+1.3. Pantalla 1 — Selección de categoría
+
+Al pulsar «AÑADIR VEHÍCULO», el usuario verificado llegará a una pantalla independiente con el título:
+
+¿QUÉ TIPO DE VEHÍCULO QUIERES SUBASTAR?
+
+Presentar tres tarjetas seleccionables, cada una con fotografía:
+
+1. USADO / SEMINUEVO
+   
+   - Vehículos usados o seminuevos.
+   - Pueden tener defectos, averías, desgaste, daños o problemas mecánicos.
+   - No asociar esta categoría a que el vehículo esté necesariamente en buen estado.
+
+2. CLÁSICO
+   
+   - Vehículos que el vendedor considera clásicos, históricos, de colección o de interés especial.
+   - No establecer una antigüedad mínima obligatoria.
+   - No asignar automáticamente la categoría por año de fabricación.
+
+3. PROYECTO
+   
+   - Vehículos en restauración, modificación, reconstrucción o preparación.
+   - Pueden estar incompletos, desmontados, averiados, sin documentación, dados de baja o pendientes de rehabilitación.
+   - No exigir que todos los vehículos de esta categoría estén incompletos.
+
+El vendedor elige la categoría. SHITBID no la determina automáticamente por antigüedad, estado mecánico o documentación.
+
+Incluir un aviso:
+
+«Elige la categoría que mejor se adapte a tu vehículo. Puedes publicar vehículos en cualquier estado, con o sin documentación. En SHITBID valoramos la transparencia.»
+
+El botón «CONTINUAR» debe estar desactivado hasta que se seleccione una categoría. Una vez seleccionada, debe aparecer activo en turquesa.
+
+Esta pantalla no debe mostrar la barra de progreso del formulario. Es una pantalla previa a la ficha de publicación.
+
+1.4. Pantalla 2 — Ficha de publicación
+
+Al seleccionar una categoría y pulsar «CONTINUAR», abrir la ficha de publicación correspondiente.
+
+- Usado / seminuevo: formulario de seis pasos.
+- Clásico: formulario de seis pasos.
+- Proyecto: formulario de cuatro pasos.
+
+La categoría seleccionada debe conservarse durante todo el proceso y determinar los campos, fotografías y pasos que aparecen.
+
+1.5. Navegación
+
+- Debe existir navegación clara entre pantallas.
+- Debe poder volver desde la ficha a la selección de categoría.
+- Si cambia de categoría, advertirle de que algunos datos introducidos podrían dejar de ser aplicables.
+- No perder los datos al avanzar o retroceder entre pasos.
+- El botón «AÑADIR VEHÍCULO» inicia una publicación nueva.
+- No confundir añadir un vehículo con editar un anuncio ya existente.
+
+Recorrido obligatorio:
+
+Usuario verificado → botón «AÑADIR VEHÍCULO» → pantalla 1 «¿Qué tipo de vehículo quieres subastar?» → selección de categoría → botón «CONTINUAR» → pantalla 2 «Ficha de publicación» → formulario adaptado → revisión → declaración de veracidad → envío simulado a revisión.
+
+---
+
+2. IDENTIDAD Y DISEÑO DE SHITBID
+
+Marca: SHITBID
+Descriptor: AUTOSUBASTAS
+Eslogan: QUE EMPIECE LA PUJA
+
+Identidad visual:
+
+- Negro, turquesa y blanco.
+- Cabeceras negras con el logotipo SHITBID.
+- Turquesa para botones principales, selecciones, indicadores y elementos destacados.
+- Fondo claro.
+- Tarjetas blancas, bordes suaves y esquinas redondeadas.
+- Diseño limpio, moderno, directo y desenfadado.
+- Apariencia cercana y sencilla, tomando como referencia la facilidad de uso de Wallapop.
+- Prioridad absoluta al diseño móvil, pero con adaptación correcta a escritorio.
+
+No quiero una interfaz recargada ni formularios interminables visualmente. La información puede ser extensa, pero debe estar organizada mediante apartados, tarjetas y secciones plegables.
+
+Las imágenes adjuntas son referencias visuales:
+
+- La imagen de selección de categoría sirve como referencia para la pantalla inicial.
+- La imagen de las cajas fotográficas sirve como referencia para el diseño del proceso de fotografías.
+
+Si algún texto de las imágenes contradice las instrucciones funcionales de este documento, prevalecen estas instrucciones.
+
+---
+
+3. BARRA DE PROGRESO ADAPTATIVA
+
+El número de pasos depende de la categoría seleccionada.
+
+Usado / seminuevo
+
+Seis pasos:
+
+1. Datos del vehículo.
+2. Exterior y ruedas.
+3. Interior y habitáculo.
+4. Motor y mecánica.
+5. Vídeo y descripción.
+6. Revisión del anuncio.
+
+Clásico
+
+Seis pasos:
+
+1. Datos del vehículo.
+2. Exterior y ruedas.
+3. Interior y habitáculo.
+4. Motor y mecánica.
+5. Vídeo y descripción.
+6. Revisión del anuncio.
+
+El formulario de clásicos debe ser más sencillo en los apartados mecánicos e históricos cuando no tenga sentido exigir el mismo nivel de detalle que a un vehículo moderno.
+
+Proyecto
+
+Cuatro pasos:
+
+1. Datos y documentación.
+2. Fotografías y vídeo.
+3. Estado del proyecto.
+4. Descripción y revisión.
+
+La barra debe adaptarse automáticamente:
+
+- Usado y clásico: 1/6, 2/6… 6/6.
+- Proyecto: 1/4, 2/4… 4/4.
+
+No mostrar pasos vacíos ni apartados que no correspondan a la categoría.
+
+---
+
+4. PASO 1 — DATOS DEL VEHÍCULO
+
+Este apartado es especialmente importante. Debe ser amplio, ordenado y funcional.
+
+Organizarlo en secciones plegables para que el vendedor pueda completar la información sin encontrarse con una única pantalla interminable.
+
+4.1. Identificación del vehículo
+
+Campos:
+
+- Marca.
+- Modelo.
+- Generación.
+- Versión.
+- Motorización.
+- Código de motor.
+- Año de fabricación.
+- Año de primera matriculación.
+- Procedencia.
+
+Los años de fabricación y primera matriculación deben ser campos independientes. No rellenar automáticamente uno con el otro.
+
+Si el vendedor no conoce un dato, permitir seleccionar «Desconocido».
+
+En vehículos importados, el año de primera matriculación debe referirse a su primera matriculación original en el extranjero, no únicamente a su matriculación española.
+
+Procedencia:
+
+- Nacional.
+- Importado.
+- Desconocido.
+
+Si selecciona importado, mostrar país de origen.
+
+Nacional significa comercializado originalmente en España, no simplemente matriculado en España.
+
+4.2. Catálogo de vehículos
+
+Simular un catálogo propio de SHITBID, con selectores encadenados:
+
+Marca → Modelo → Generación → Versión → Motorización.
+
+Debe permitir:
+
+- Seleccionar datos de un catálogo ficticio local.
+- Filtrar resultados por año cuando sea útil.
+- Mostrar primero los registros verificados.
+- Elegir «No aparece / Introducir manualmente» en todos los niveles.
+- Continuar con datos manuales aunque la marca o el modelo no estén en el catálogo.
+- Seleccionar «Desconocido» o «No aplica» cuando corresponda.
+- Editar los datos técnicos que se autorrellenen.
+
+No bloquear la publicación porque un modelo antiguo, importado o poco habitual no aparezca en el catálogo.
+
+El catálogo real se estudiará posteriormente. Como referencia de posibles fuentes gratuitas se han planteado VehiclesDB, Cardata.wiki, tablas oficiales del BOE y Wikidata. No descargar ni integrar esas fuentes en este prototipo.
+
+Las entradas manuales deben mostrar un aviso simulado de «Pendiente de revisión del catálogo».
+
+La estructura futura deberá permitir un catálogo canónico de SHITBID, con identificadores internos y conservación de los datos originales del anuncio.
+
+4.3. Documentación del vehículo
+
+Mostrar dos apartados independientes:
+
+Ficha técnica
+
+- Sí dispone.
+- No dispone.
+- Desconocido.
+- Si dispone, permitir adjuntar fotografías.
+
+Permiso de circulación
+
+- Sí dispone.
+- No dispone.
+- Desconocido.
+- Si dispone, permitir adjuntar fotografías.
+
+Situación administrativa en Tráfico
+
+- Alta.
+- Baja temporal.
+- Baja definitiva.
+- Desconocida.
+
+Si está de baja, permitir añadir observaciones.
+
+Situación documental
+
+- Verde.
+- Naranja.
+- Rojo.
+
+Los colores son indicadores informativos y filtros de búsqueda. No deben bloquear la publicación ni excluir automáticamente vehículos.
+
+Todos los vehículos admisibles deben poder anunciarse aunque estén dados de baja, carezcan de documentación o estén pendientes de rehabilitación.
+
+Seguro del vehículo
+
+- Sí, tiene seguro en vigor.
+- No tiene seguro en vigor.
+- Desconocido.
+
+No preguntar compañía, vencimiento ni solicitar documentación del seguro.
+
+Privacidad documental:
+
+Las fotografías de documentos deben incluir instrucciones para ocultar:
+
+- Matrícula.
+- Número de bastidor.
+- Nombre y apellidos.
+- Domicilio.
+- Otros datos personales.
+
+No mostrar documentos originales sin ocultar previamente los datos personales en la versión pública.
+
+Diferenciar siempre entre:
+
+- Dato declarado por el vendedor.
+- Dato observado en un documento.
+- Dato comprobado por SHITBID.
+
+4.4. Llaves y equipamiento
+
+Número total de llaves:
+
+- Ninguna.
+- 1. 
+- 2. 
+- 3 o más.
+
+Número de llaves con mando:
+
+- Ninguna.
+- 1. 
+- 2. 
+- 3 o más.
+
+Cierre centralizado:
+
+- Funciona.
+- No funciona.
+- Funciona parcialmente.
+- No dispone.
+- Desconocido.
+
+Alarma antirrobo:
+
+- Sí, funciona.
+- Sí, pero no funciona.
+- No dispone de alarma.
+- Desconocido.
+
+4.5. ITV
+
+Estado:
+
+- En vigor.
+- Caducada.
+- Nunca ha tenido ITV.
+- Exento / no aplicable.
+- Desconocido.
+
+Permitir fecha de vencimiento cuando proceda.
+
+Pregunta: «¿Quieres adjuntar la hoja de inspección ITV?»
+
+- Sí.
+- No.
+
+Si adjunta documento, mostrar instrucciones para ocultar matrícula, bastidor y datos personales.
+
+Observaciones opcionales.
+
+No bloquear publicaciones por ITV caducada, inexistente o no aplicable.
+
+4.6. Propietarios anteriores
+
+Pregunta:
+
+«¿Cuántos propietarios ha tenido el vehículo antes de ti?»
+
+Opciones:
+
+- Ninguno: soy el primer propietario.
+- 1. 
+- 2. 
+- 3. 
+- 4. 
+- 5 o más.
+- Desconocido.
+
+Observaciones opcionales.
+
+Diferenciar propietarios anteriores del titular actual en Tráfico. Quien publica no tiene por qué ser necesariamente el titular registral, siempre que tenga legitimidad para ofrecer el vehículo.
+
+4.7. Kilometraje
+
+Campo numérico en kilómetros.
+
+Tipo de kilometraje:
+
+- Real conocido.
+- Indicado en el cuadro, sin verificar.
+- Aproximado.
+- Desconocido.
+- Cuadro sustituido o kilometraje alterado.
+
+No solicitar documentación para acreditar el kilometraje.
+
+No confundir el historial de mantenimiento con la acreditación del kilometraje.
+
+4.8. Historial y mantenimiento
+
+Este apartado debe ser especialmente completo para usados/seminuevos.
+
+Para clásicos, mostrar una versión simplificada. Para proyectos, adaptar las preguntas al estado real del vehículo.
+
+Libro y evidencias
+
+Libro de mantenimiento:
+
+- Completo.
+- Incompleto.
+- No dispone.
+- Desconocido.
+
+Facturas:
+
+- Conserva todas.
+- Conserva algunas.
+- No conserva ninguna.
+- Desconocido.
+
+Etiquetas o adhesivos de mantenimiento:
+
+- Varias.
+- Una.
+- Ninguna.
+- Desconocido.
+
+No pedir fotografías de las etiquetas.
+
+Último mantenimiento conocido:
+
+- Fecha o año.
+- Kilometraje en ese momento.
+- Tipo de mantenimiento: aceite y filtros, revisión general, distribución, frenos, embrague, neumáticos, refrigeración, otro o desconocido.
+
+Permitir adjuntar facturas o páginas del libro de mantenimiento, de forma opcional.
+
+Correa de distribución
+
+Pregunta:
+«¿Se ha cambiado la correa de distribución?»
+
+- Sí.
+- No.
+- Desconocido.
+- No lleva correa de distribución.
+
+Si responde sí:
+
+- Fecha o año.
+- Kilometraje.
+- ¿Se cambió también la bomba de agua? Sí / No / Desconocido.
+
+No confundir correa de distribución con correa auxiliar.
+
+Embrague y volante motor
+
+Mostrar según el sistema de transmisión.
+
+Para cambio manual:
+
+- ¿Se ha sustituido el embrague? Sí / No / Desconocido.
+- Si sí, tipo de volante motor: bimasa / monomasa / desconocido.
+- Si bimasa: kit completo con volante motor o kit de embrague conservando el volante.
+- Si monomasa: kit de embrague completo o desconocido.
+- Fecha/año y kilometraje del cambio.
+
+No mostrar preguntas de embrague convencional en un automático convencional. En transmisiones robotizadas o semiautomáticas, adaptar las preguntas a su sistema real.
+
+Caja automática
+
+Cuando el vehículo tenga cambio automático, mostrar un bloque específico:
+
+¿Se ha realizado mantenimiento?
+
+- Sí, periódicamente.
+- Sí, alguna vez.
+- No.
+- Desconocido.
+
+Tipo de mantenimiento:
+
+- Cambio de aceite.
+- Aceite y filtro.
+- Aceite, filtro y junta.
+- Mantenimiento completo según fabricante.
+- Otro.
+- Desconocido.
+
+Último mantenimiento:
+
+- Fecha/año.
+- Kilometraje.
+
+¿Se ha reparado o sustituido la caja?
+
+- Sí, reparada.
+- Sí, sustituida.
+- No.
+- Desconocido.
+
+Si sí:
+
+- Fecha/año.
+- Kilometraje.
+- Observaciones.
+
+No afirmar que una caja está correctamente mantenida por el simple hecho de haber cambiado el aceite.
+
+Turbo y sobrealimentación
+
+Sistema:
+
+- Atmosférico / sin turbo.
+- Turbo.
+- Compresor volumétrico.
+- Biturbo / twin turbo.
+- Otro.
+- Desconocido.
+
+Si equipa turbo o compresor:
+
+- ¿Se ha sustituido o reparado?
+- Sí, sustituido.
+- Sí, reparado.
+- No.
+- Desconocido.
+
+Si sí:
+
+- Fecha/año.
+- Kilometraje.
+- Nuevo, reconstruido o usado.
+
+Observaciones sobre consumo de aceite, holguras, silbidos, problemas o reparaciones pendientes.
+
+Si es atmosférico, ocultar las preguntas específicas de turbo.
+
+Frenos
+
+- Discos delanteros, traseros, ambos ejes, no dispone o desconocido.
+- Sustitución de pastillas delanteras, traseras, ambos ejes, ninguna o desconocido.
+- Reparaciones de líquido, pinzas, latiguillos, bomba de freno, servofreno u otros.
+- Fecha/año y kilometraje.
+- Estado actual y observaciones.
+
+Refrigeración
+
+- Radiador sustituido: Sí / No / Desconocido.
+- Bomba de agua sustituida: Sí / No / Desconocido.
+- Termostato sustituido: Sí / No / Desconocido.
+- Refrigerante, limpieza de circuito, fugas, manguitos u otras intervenciones.
+- Estado actual: funciona correctamente, fugas, se calienta más de lo normal, problemas de temperatura o desconocido.
+
+Incluir electroventilador, termocontacto/sensor de temperatura y embrague viscoso si equipa.
+
+Electricidad y batería
+
+- Batería sustituida: Sí / No / Desconocido.
+- Fecha si se conoce.
+- Reparaciones importantes: alternador, motor de arranque, cableado, centralita, sensores u otros.
+- Estado: funciona correctamente, fallos eléctricos, algún elemento no funciona o desconocido.
+
+No crear un bloque separado de sistema de carga.
+
+Dirección y suspensión
+
+Reparaciones:
+
+- Amortiguadores.
+- Muelles.
+- Brazos.
+- Silentblocks.
+- Rótulas.
+- Copelas.
+- Cremallera.
+- Bomba de dirección asistida.
+- Líquido de dirección.
+- Terminales y barras.
+- Otros.
+
+Estado:
+
+- Correcto.
+- Ruidos u holguras.
+- Fugas.
+- Dirección dura o irregular.
+- Desconocido.
+
+Fecha/año, kilometraje y observaciones.
+
+Escape y emisiones
+
+Reparaciones o sustituciones:
+
+- Silencioso delantero.
+- Catalizador.
+- DPF/FAP.
+- Tramo intermedio.
+- Silencioso trasero.
+- Tubos.
+- Sonda lambda.
+- Otros.
+
+Modificaciones:
+
+- Original.
+- Modificado y homologado.
+- Modificado sin homologar.
+- Desconocido.
+
+Estado:
+
+- Correcto.
+- Fugas.
+- Ruido anormal.
+- Testigos o fallos de emisiones.
+- Desconocido.
+
+Adaptar las preguntas a los elementos que equipe el vehículo.
+
+Neumáticos y alineación
+
+- Sustitución de cuatro neumáticos, dos, uno, ninguno o desconocido.
+- Alineación: Sí / No / Desconocido.
+- Reparaciones relacionadas con desgaste irregular: Sí / No / Desconocido.
+- Observaciones sobre marcas, antigüedad o problemas.
+
+La profundidad y el estado de cada neumático se detallarán en el apartado fotográfico de ruedas.
+
+Aire acondicionado y climatización
+
+Tipo:
+
+- Aire acondicionado.
+- Climatizador manual.
+- Climatizador automático.
+- Bizona / multizona.
+- No dispone.
+- Desconocido.
+
+Funcionamiento:
+
+- Sí.
+- No.
+- Parcialmente.
+- Desconocido.
+
+Mantenimiento o reparaciones:
+
+- Recarga de gas.
+- Fugas.
+- Compresor.
+- Condensador.
+- Otros componentes.
+- Ninguno.
+- Desconocido.
+
+Fecha/año, kilometraje y observaciones.
+
+Carrocería, pintura y restauraciones
+
+- Pintura completa o parcial.
+- Reparación de golpes.
+- Óxido o corrosión.
+- Restauración de carrocería.
+- Sustitución de aletas, capó, puertas, paragolpes, portón o maletero y otros elementos.
+- Fecha aproximada, trabajos realizados y zonas afectadas.
+
+Especial relevancia para clásicos.
+
+Modificaciones y preparaciones
+
+¿Tiene modificaciones respecto a su configuración original?
+
+- Sí.
+- No.
+- Desconocido.
+
+Si sí, seleccionar:
+
+- Motor.
+- Admisión y escape.
+- Suspensión.
+- Frenos.
+- Transmisión.
+- Carrocería y estética.
+- Interior.
+- Electrónica.
+- Otras.
+
+Homologación:
+
+- Todas homologadas.
+- Algunas homologadas.
+- Ninguna homologada.
+- No requieren homologación.
+- Desconocido.
+
+Diferenciar modificación declarada de homologación comprobada.
+
+Reparaciones internas y estado del motor
+
+Reparaciones:
+
+- Junta de culata.
+- Culata reparada o sustituida.
+- Segmentos o pistones.
+- Cojinetes de bancada o biela.
+- Cigüeñal.
+- Árbol de levas.
+- Válvulas.
+- Motor reconstruido.
+- Motor sustituido.
+- Ninguna.
+- Desconocido.
+
+Si procede, fecha/año, kilometraje y descripción.
+
+Estado actual:
+
+- Funciona correctamente.
+- Consume aceite.
+- Consume refrigerante.
+- Tiene fugas.
+- Ruidos anormales.
+- Pérdida de potencia.
+- No arranca.
+- Desconocido.
+
+Alimentación de combustible
+
+Adaptar al combustible y sistema que equipe.
+
+Posibles elementos:
+
+- Bomba de combustible.
+- Inyectores.
+- Carburador.
+- Bomba de inyección.
+- Filtro.
+- Depósito y conductos.
+- Regulador de presión.
+- Otros.
+
+Estado:
+
+- Correcto.
+- Fugas.
+- Problemas de alimentación.
+- Dificultad de arranque.
+- Desconocido.
+
+Sistema de arranque
+
+No duplicar el motor de arranque, ya incluido en electricidad.
+
+Elementos específicos:
+
+- Solenoide.
+- Bendix o piñón de arranque.
+- Corona de arranque.
+- Calentadores y relé de precalentamiento en diésel.
+- Otros componentes.
+
+Estado, fecha, kilometraje y observaciones.
+
+Colectores y EGR
+
+- Colector de admisión.
+- Colector de escape.
+- Juntas.
+- Válvula EGR.
+- Enfriador EGR.
+
+Mostrar EGR y enfriador únicamente si equipa.
+
+No duplicar elementos del apartado de escape.
+
+Transmisión y diferencial
+
+- Mantenimiento o cambio de aceite del diferencial.
+- Palieres.
+- Juntas homocinéticas.
+- Árbol de transmisión.
+- Crucetas.
+- Diferencial.
+- Caja de transferencia 4x4.
+- Otros.
+
+Estado:
+
+- Correcto.
+- Ruidos o vibraciones.
+- Holguras.
+- Fugas.
+- Desconocido.
+
+Fecha/año, kilometraje y observaciones.
+
+En clásicos y proyectos simplificar el nivel de detalle y permitir indicar si los componentes están presentes, desmontados o ausentes.
+
+4.9. Averías y problemas actuales
+
+Pregunta:
+
+«¿Tiene actualmente alguna avería o problema conocido?»
+
+- Sí.
+- No.
+- Desconocido.
+
+Si responde sí, seleccionar:
+
+- Motor.
+- Caja o transmisión.
+- Embrague.
+- Electricidad o electrónica.
+- Refrigeración.
+- Dirección o suspensión.
+- Frenos.
+- Carrocería.
+- Interior o equipamiento.
+- Climatización.
+- Escape o emisiones.
+- Otros.
+
+Descripción libre:
+
+- Síntomas.
+- Cuándo aparece.
+- Si afecta al funcionamiento.
+- Reparación pendiente, si se conoce.
+
+¿Tiene testigos de avería encendidos?
+
+- Sí.
+- No.
+- Desconocido.
+
+Si sí, indicar cuáles.
+
+No confundir «No conozco averías» con «No tiene averías». Deben ser respuestas distintas.
+
+4.10. Accidentes y daños anteriores
+
+Pregunta:
+
+«¿Ha sufrido accidentes o daños importantes anteriormente?»
+
+- Sí.
+- No.
+- Desconocido.
+
+Tipos:
+
+- Accidente de circulación.
+- Golpe de aparcamiento.
+- Granizo.
+- Inundación.
+- Incendio.
+- Vandalismo.
+- Otros.
+
+Estado de reparación:
+
+- Reparados completamente.
+- Reparados parcialmente.
+- Sin reparar.
+- Desconocido.
+
+Descripción de lo sucedido, zonas afectadas y reparaciones.
+
+Separar los daños históricos de los daños actuales.
+
+4.11. Uso anterior
+
+- Particular.
+- Profesional.
+- Empresa.
+- Taxi o VTC.
+- Alquiler.
+- Autoescuela.
+- Oficial.
+- Competición.
+- Todoterreno o campo.
+- Colección.
+- Otros.
+- Desconocido.
+
+Permitir observaciones sobre usos anteriores relevantes.
+
+4.12. Plazas y configuración
+
+- Número de plazas homologadas.
+- Número de puertas: 2, 3, 4, 5, 6 o más, desconocido.
+- Tipo de carrocería: berlina, coupé, cabrio, familiar, hatchback, SUV/todoterreno, monovolumen, pick-up, furgoneta, otro o desconocido.
+
+No añadir campos de color exterior ni color original. El color se aprecia en las fotografías.
+
+---
+
+5. PASO 2 — EXTERIOR Y RUEDAS
+
+Diseñar una pantalla visual con secciones plegables y espacios guiados para fotografías.
+
+La referencia visual adjunta de las cajas fotográficas es especialmente importante para este paso.
+
+Exterior
+
+Solicitar fotografías del vehículo:
+
+- Delantero.
+- Trasero.
+- Lateral izquierdo.
+- Lateral derecho.
+- Tres cuartos delantero.
+- Tres cuartos trasero.
+- Detalles de daños o defectos.
+- Otros detalles relevantes.
+
+La fotografía de portada debe ser preferiblemente una vista diagonal de tres cuartos delantero y lateral.
+
+No obligar a que todas las fotografías sean profesionales. Queremos imágenes reales del vendedor.
+
+Ruedas y neumáticos
+
+Solicitar fotografías de cada rueda:
+
+- Delantera izquierda.
+- Delantera derecha.
+- Trasera izquierda.
+- Trasera derecha.
+
+Añadir rueda de repuesto cuando exista.
+
+Mostrar campos para describir:
+
+- Estado.
+- Desgaste.
+- Profundidad aproximada del dibujo.
+- Daños o deformaciones.
+- Observaciones.
+
+Como referencia de profundidad:
+
+- 0–3 mm: desgaste elevado / final de vida.
+- 3–5 mm: desgaste medio.
+- 5–7 mm: buen nivel de dibujo.
+
+No presentar estas bandas como certificación técnica.
+
+El estado de cada neumático debe poder describirse individualmente.
+
+Daños exteriores
+
+Permitir señalar y fotografiar:
+
+- Golpes.
+- Arañazos.
+- Abolladuras.
+- Óxido.
+- Corrosión.
+- Pintura deteriorada.
+- Cristales dañados.
+- Otros defectos.
+
+Los defectos deben mostrarse con claridad, no ocultarse ni disimularse.
+
+---
+
+6. PASO 3 — INTERIOR Y HABITÁCULO
+
+Crear espacios guiados para fotografías de:
+
+- Salpicadero completo.
+- Cuadro de instrumentos.
+- Asientos delanteros.
+- Asientos traseros.
+- Paneles de puertas.
+- Consola central.
+- Maletero.
+- Techo interior.
+- Otros detalles.
+
+Permitir indicar el estado de:
+
+- Asientos.
+- Tapicería.
+- Volante.
+- Salpicadero.
+- Paneles.
+- Alfombrillas.
+- Techo.
+- Mandos y botones.
+- Equipamiento.
+
+Estados posibles:
+
+- Muy buen estado.
+- Buen estado.
+- Desgaste normal.
+- Desgaste importante.
+- Dañado.
+- No funciona.
+- Desconocido.
+
+Permitir comentarios y fotografías de defectos.
+
+No obligar a declarar que el interior está en buen estado.
+
+---
+
+7. PASO 4 — MOTOR Y MECÁNICA
+
+Diseñar una pantalla visual con fotografía del vano motor y otros elementos mecánicos relevantes.
+
+Solicitar:
+
+- Fotografía general del vano motor.
+- Detalles mecánicos importantes.
+- Defectos o fugas visibles.
+- Elementos modificados.
+- Componentes desmontados o ausentes, cuando proceda.
+
+Mostrar un resumen de la información mecánica introducida en el paso 1.
+
+No duplicar preguntas innecesariamente. Si un dato ya se ha respondido, mostrarlo y permitir editarlo.
+
+En clásicos, simplificar el apartado y dar relevancia a:
+
+- Originalidad.
+- Restauraciones.
+- Modificaciones.
+- Estado mecánico.
+- Reparaciones importantes.
+
+---
+
+8. PASO 5 — VÍDEO Y DESCRIPCIÓN
+
+Permitir añadir un vídeo mediante enlace de YouTube.
+
+El vídeo es complementario a las fotografías. No debe ser obligatorio que esté alojado en una plataforma externa real en este prototipo.
+
+Crear un campo amplio de descripción del vehículo.
+
+Incluir:
+
+- Descripción general.
+- Estado actual.
+- Defectos conocidos.
+- Reparaciones realizadas.
+- Modificaciones.
+- Equipamiento adicional.
+- Circunstancias importantes para el comprador.
+- Observaciones adicionales.
+
+No ocultar información que ya se haya declarado en apartados anteriores. Permitir que el vendedor amplíe o explique esos datos.
+
+---
+
+9. PROCESO ESPECÍFICO PARA PROYECTOS
+
+La categoría Proyecto tendrá cuatro pasos y no debe heredar automáticamente todas las exigencias de un vehículo usado.
+
+Paso 1. Datos y documentación
+
+Mantener la identificación básica:
+
+- Marca y modelo.
+- Generación y versión si se conocen.
+- Motorización.
+- Año de fabricación y primera matriculación, si se conocen.
+- Procedencia.
+- Situación documental.
+- Situación administrativa.
+- Documentos disponibles.
+- Observaciones.
+
+Permitir indicar que faltan documentos, que el vehículo está dado de baja o que está pendiente de rehabilitación.
+
+Paso 2. Fotografías y vídeo
+
+Máximo de 10 fotografías.
+
+Las fotografías serán libres y adaptadas al estado del proyecto.
+
+No exigir:
+
+- Vehículo completo.
+- Cuatro ruedas montadas.
+- Interior completo.
+- Motor instalado.
+- Componentes que no existan o no estén montados.
+
+Permitir fotografiar:
+
+- Estado general.
+- Carrocería.
+- Interior.
+- Motor.
+- Piezas desmontadas.
+- Daños.
+- Componentes incluidos.
+- Otros detalles.
+
+Permitir vídeo.
+
+Paso 3. Estado del proyecto
+
+Mostrar preguntas adaptadas:
+
+- ¿Está completo?
+- ¿Está desmontado?
+- ¿Está en restauración?
+- ¿Está modificado?
+- ¿Está averiado?
+- ¿Arranca?
+- ¿Se puede mover por sus propios medios?
+- ¿Qué trabajos se han realizado?
+- ¿Qué trabajos quedan pendientes?
+- ¿Qué piezas faltan?
+- ¿Qué piezas se entregan con el vehículo?
+
+Permitir respuestas desconocidas y observaciones libres.
+
+Paso 4. Descripción y revisión
+
+Descripción completa del proyecto, estado actual, trabajos pendientes, piezas incluidas, documentación y circunstancias importantes.
+
+---
+
+10. SISTEMA DE FOTOGRAFÍAS
+
+Este apartado debe reproducir el concepto visual de la imagen de referencia adjunta.
+
+Cada espacio fotográfico debe tener:
+
+- Una caja blanca.
+- Una silueta o guía visual.
+- Un título claro.
+- Una explicación de qué fotografía se necesita.
+- Un botón o zona para añadir fotografía.
+- Vista previa cuando se haya añadido.
+- Opción de sustituir o eliminar.
+
+Al pulsar una caja, simular la apertura de cámara o galería. En el prototipo, puede utilizar el selector de archivos del navegador.
+
+Cuando se añada una fotografía, sustituir la silueta por la imagen real.
+
+Usar como detalle visual las siluetas de un Chevrolet Camaro de cuarta generación para orientar las fotografías exteriores, cuando encaje con la composición. No utilizar el Camaro como vehículo obligatorio ni como imagen de todos los anuncios.
+
+Matrículas
+
+En las fotografías públicas, las matrículas deben aparecer ocultas mediante una placa gráfica de SHITBID AUTOSUBASTAS colocada exclusivamente sobre la matrícula.
+
+No alterar ni generar de nuevo el resto del vehículo o de la fotografía.
+
+En el prototipo se puede simular visualmente esta ocultación.
+
+Optimización futura
+
+El diseño debe contemplar que, en la implementación real:
+
+- Se compriman las imágenes.
+- Se redimensionen.
+- Se generen distintas versiones para miniaturas y pantalla completa.
+- Se conserven las fotografías necesarias para el expediente.
+- Se mantenga la fotografía de portada del expediente cerrado para el perfil del vendedor.
+- No sea necesario conservar indefinidamente todo el material fotográfico de todos los anuncios cerrados.
+
+No implementar todavía servicios externos de almacenamiento.
+
+---
+
+11. COMPLETITUD DE INFORMACIÓN Y VERIFICACIÓN
+
+Deben existir dos indicadores independientes.
+
+A. Completitud de información
+
+Mide cuánto ha rellenado el vendedor y el nivel de detalle que ha aportado.
+
+Reglas:
+
+- Todos los campos aplicables deben tener respuesta.
+- «Desconocido» es una respuesta válida.
+- Los campos condicionales que no correspondan no cuentan.
+- Los datos concretos aportan más puntuación que «Desconocido».
+- Reconocer una avería o defecto no reduce la puntuación.
+- No se puede enviar a revisión con campos aplicables pendientes.
+
+Criterio inicial de puntuación:
+
+- Campo obligatorio respondido: 100%.
+- Campo opcional aplicable respondido con dato concreto: 100%.
+- Campo opcional aplicable respondido «Desconocido»: 50%.
+- Campo opcional aplicable sin responder: 0%.
+- Campo condicional que no corresponde: excluido del cálculo.
+
+La ponderación definitiva deberá realizarse por secciones y categorías, no necesariamente asignando el mismo peso a todos los campos.
+
+B. Nivel de verificación
+
+Mide qué información ha podido comprobar SHITBID y mediante qué fuente o procedimiento.
+
+No confundir una ficha completa con una ficha verificada.
+
+Un vehículo puede tener:
+
+- Información muy completa y poca verificación.
+- Información menos completa y algunos datos verificados.
+- Información completa y varios datos comprobados.
+
+No presentar los porcentajes como una certificación del estado del vehículo.
+
+En el prototipo, simular ambos indicadores con datos ficticios.
+
+---
+
+12. CAMPOS OBLIGATORIOS, DESCONOCIDOS Y CONDICIONALES
+
+Esta regla se aplica a todo el proceso.
+
+1. Todo campo aplicable que se muestre debe quedar respondido.
+2. «Desconocido» es una respuesta válida.
+3. Los campos condicionales que no correspondan no deben aparecer o deben quedar excluidos.
+4. Los detalles adicionales pueden ser voluntarios, pero no dejar sin respuesta una pregunta principal aplicable.
+5. El formulario no puede enviarse si hay respuestas pendientes.
+6. No convertir automáticamente los campos sin rellenar en «No».
+7. No interpretar «Desconocido» como «No dispone».
+8. Mostrar claramente qué secciones están completas y cuáles necesitan atención.
+
+El avance del formulario y la puntuación final de completitud son indicadores distintos:
+
+- El avance mide las preguntas respondidas, incluyendo «Desconocido».
+- La completitud valora también el nivel de detalle aportado.
+
+---
+
+13. DECLARACIÓN DE VERACIDAD Y RESPONSABILIDAD DEL VENDEDOR
+
+Este apartado es obligatorio para las tres categorías.
+
+Debe aparecer al final de la publicación, justo antes del envío del anuncio a revisión.
+
+Mostrar el siguiente texto:
+
+«Declaro que toda la información, los datos, las fotografías, los vídeos y la documentación que he aportado en esta ficha son veraces, corresponden al vehículo anunciado y han sido facilitados bajo mi responsabilidad.
+
+Confirmo que he proporcionado toda la información relevante que conozco sobre el vehículo, incluyendo su estado, características, situación documental, averías, daños, modificaciones y cualquier otra circunstancia que pueda resultar importante para los posibles compradores.
+
+Asimismo, declaro que tengo legitimidad para ofrecer este vehículo en subasta y que la documentación y los materiales aportados son auténticos y no han sido manipulados de forma engañosa.
+
+Me comprometo a comunicar a SHITBID cualquier error u omisión que detecte y a corregir la información cuando sea necesario.
+
+Entiendo que ocultar deliberadamente información relevante, aportar datos falsos o manipular documentación puede dar lugar a la retirada del anuncio, la apertura de un expediente y la aplicación de las medidas previstas en las normas de SHITBID.
+
+Acepto que la información facilitada pueda ser mostrada a los usuarios de SHITBID conforme a las condiciones de publicación y privacidad de la plataforma.»
+
+Incluir una casilla de aceptación:
+
+- Inicialmente desmarcada.
+- Obligatoria.
+- No permitir enviar el anuncio si no se acepta expresamente.
+
+Simular el registro de:
+
+- Usuario.
+- Fecha y hora.
+- Versión del texto aceptado.
+- Identificador de publicación.
+
+Si el vendedor modifica sustancialmente la información antes de publicar, solicitar una nueva aceptación.
+
+La aceptación no significa que SHITBID haya verificado los datos.
+
+---
+
+14. REVISIÓN DEL ANUNCIO
+
+En el último paso de cada categoría, mostrar una vista previa del anuncio completo.
+
+Debe incluir:
+
+- Fotografía de portada.
+- Datos principales del vehículo.
+- Categoría.
+- Documentación.
+- Estado.
+- Kilometraje.
+- Historial y mantenimiento.
+- Averías.
+- Daños.
+- Fotografías.
+- Vídeo.
+- Descripción.
+- Completitud de información.
+- Nivel de verificación.
+
+Permitir volver a editar cualquier sección.
+
+Mostrar errores o campos pendientes de forma clara.
+
+Incluir la declaración obligatoria de veracidad.
+
+El botón final será:
+
+ENVIAR A REVISIÓN
+
+Una vez pulsado:
+
+- Mostrar confirmación de envío.
+- Mostrar un estado simulado «Pendiente de revisión por SHITBID».
+- No publicar automáticamente el anuncio en una subasta.
+
+---
+
+15. REVISIÓN ADMINISTRATIVA SIMULADA
+
+Crear una pantalla o vista administrativa ficticia para poder comprobar cómo se recibiría un anuncio.
+
+Mostrar:
+
+- Datos del vehículo.
+- Fotografías.
+- Documentación.
+- Declaraciones del vendedor.
+- Campos desconocidos.
+- Averías y defectos declarados.
+- Completitud.
+- Nivel de verificación.
+- Observaciones.
+
+Simular estados:
+
+- Pendiente de revisión.
+- En revisión.
+- Necesita correcciones.
+- Aprobado.
+- Rechazado.
+
+Permitir simular una solicitud de corrección y mostrar cómo el vendedor podría volver a editar los datos.
+
+No implementar todavía un sistema real de administración, permisos, autenticación ni auditoría.
+
+---
+
+16. REGLAS DE DISEÑO Y EXPERIENCIA DE USUARIO
+
+- No mostrar todos los campos en una única pantalla interminable.
+- Usar secciones plegables.
+- Mostrar títulos y descripciones comprensibles.
+- Utilizar selectores adecuados al tipo de respuesta.
+- Mostrar preguntas condicionales únicamente cuando correspondan.
+- Permitir avanzar y retroceder entre pasos.
+- Mantener los datos al cambiar de paso.
+- Mostrar claramente qué está completo y qué falta.
+- Permitir guardar un borrador local simulado.
+- Evitar duplicar preguntas.
+- Evitar solicitar información que ya se ha introducido.
+- No inventar verificaciones.
+- No convertir respuestas desconocidas en respuestas negativas.
+- No penalizar al vendedor por declarar defectos.
+- No bloquear la publicación por situación documental, ITV o averías.
+- Evitar textos legales inventados fuera de los indicados.
+- No utilizar datos personales reales.
+
+---
+
+17. ALCANCE TÉCNICO DEL PROTOTIPO
+
+Este trabajo es exclusivamente visual y funcional a nivel de prototipo.
+
+Quiero:
+
+- Pantallas navegables.
+- Simulación de estados de usuario.
+- Botón funcional «AÑADIR VEHÍCULO».
+- Acceso restringido a usuarios verificados.
+- Formularios interactivos.
+- Selectores funcionales.
+- Campos condicionales.
+- Carga y previsualización de fotografías.
+- Barra de progreso adaptativa.
+- Validación de campos.
+- Simulación de borrador.
+- Vista previa.
+- Simulación del envío a revisión.
+- Datos ficticios locales.
+
+No quiero:
+
+- Conexión a Firebase.
+- Cambios en Firestore.
+- Modificación de reglas de seguridad.
+- Backend.
+- APIs externas.
+- Integración de catálogos reales.
+- Servicios de almacenamiento externos.
+- Sistemas de pago.
+- Verificación de identidad real.
+- Envío real de correos.
+- Publicación real de subastas.
+
+No modificar ni reconstruir los bloques técnicos que ya están cerrados y protegidos. Trabajar de forma aislada sobre el prototipo visual existente.
+
+---
+
+18. FORMA DE TRABAJO Y COMPROBACIONES
+
+Antes de empezar:
+
+1. Analiza el proyecto y el prototipo existente.
+2. Identifica qué pantallas y componentes ya existen.
+3. Conserva lo que funcione.
+4. Comprueba que las dos imágenes de referencia se han interpretado correctamente.
+5. Organiza el desarrollo por pantallas y componentes reutilizables.
+
+Después:
+
+1. Implementa la simulación de usuario verificado y no verificado.
+2. Construye el botón «AÑADIR VEHÍCULO».
+3. Construye la pantalla de selección de categoría.
+4. Construye el formulario de seis pasos para usado/seminuevo y clásico.
+5. Construye el formulario de cuatro pasos para proyecto.
+6. Implementa los campos condicionales.
+7. Implementa el sistema fotográfico.
+8. Implementa completitud y verificación.
+9. Implementa la declaración de veracidad.
+10. Implementa la revisión y el envío simulado.
+11. Comprueba los tres recorridos completos.
+
+Realiza, como mínimo, estas pruebas:
+
+Prueba A: usuario verificado → añadir vehículo → seleccionar usado/seminuevo → ficha de seis pasos → revisión → aceptación → envío.
+
+Prueba B: usuario verificado → añadir vehículo → seleccionar clásico → ficha de seis pasos → revisión → aceptación → envío.
+
+Prueba C: usuario verificado → añadir vehículo → seleccionar proyecto → ficha de cuatro pasos → revisión → aceptación → envío.
+
+Prueba D: usuario no verificado → intentar añadir vehículo → bloqueo y aviso de verificación pendiente.
+
+Prueba E: volver atrás, cambiar categoría, avanzar y retroceder sin perder indebidamente los datos.
+
+No simplifiques ni elimines apartados funcionales importantes por comodidad.
+
+Si algún elemento no puede implementarse en el prototipo, indícalo expresamente y no simules que está conectado o verificado.
+
+---
+
+RESULTADO ESPERADO
+
+Un prototipo navegable de SHITBID AUTOSUBASTAS que permita:
+
+1. Simular el acceso de un usuario verificado.
+2. Pulsar «AÑADIR VEHÍCULO».
+3. Llegar a la pantalla «¿Qué tipo de vehículo quieres subastar?».
+4. Seleccionar usado/seminuevo, clásico o proyecto.
+5. Acceder a la ficha de publicación correspondiente.
+6. Completar todos los pasos aplicables.
+7. Introducir datos y responder campos condicionales.
+8. Añadir fotografías y vídeo.
+9. Consultar la completitud y el nivel de verificación.
+10. Revisar el anuncio.
+11. Aceptar la declaración de veracidad.
+12. Enviar el anuncio a una revisión administrativa simulada.
+
+El resultado debe transmitir la identidad de SHITBID y servir como base visual y funcional para la futura implementación real.
+
+No modificar los Bloques 1 y 2, que están cerrados y protegidos. No conectar servicios reales. No dar por implementado aquello que únicamente esté simulado.

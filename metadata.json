@@ -1,0 +1,6 @@
+{
+  "name": "SHITBID AUTOSUBASTAS",
+  "description": "Prototipo visual y navegable de SHITBID AUTOSUBASTAS — Que empiece la puja.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
