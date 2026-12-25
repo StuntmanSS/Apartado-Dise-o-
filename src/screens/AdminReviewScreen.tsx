@@ -15,10 +15,13 @@ import {
   evaluatePublishDraft,
 } from '../utils/publishScoring';
 import {
+  attemptUpdatePrivatePricing,
   calculateStartingPrice,
   formatEuroAmount,
   parsePositiveEuroAmount,
   readPrivatePricingDossier,
+  resolveDraftOrientativePrice,
+  sanitizeEuroInput,
 } from '../utils/auctionPricing';
 
 interface AdminReviewScreenProps {
@@ -66,6 +69,8 @@ export const AdminReviewScreen: React.FC<AdminReviewScreenProps> = ({
     submissions[0]?.id ?? ''
   );
   const [correctionInput, setCorrectionInput] = useState('');
+  const [adminOrientativeInput, setAdminOrientativeInput] = useState('');
+  const [adminOrientativeNotice, setAdminOrientativeNotice] = useState<string | null>(null);
 
   const selected =
     submissions.find((s) => s.id === selectedId) ?? submissions[0] ?? null;
@@ -263,11 +268,10 @@ export const AdminReviewScreen: React.FC<AdminReviewScreenProps> = ({
                 ? readPrivatePricingDossier(selected.pricingDossier, { role: 'admin' })
                 : null;
               const dossier = adminAccess && adminAccess.allowed ? adminAccess.data : null;
-              const expectedAmount =
-                dossier?.expectedPrice ?? parsePositiveEuroAmount(d.expectedPrice);
+              const orientativeAmount =
+                dossier?.orientativePrice ?? resolveDraftOrientativePrice(d);
               const startingAmount =
-                dossier?.startingPrice ??
-                (expectedAmount !== null ? calculateStartingPrice(expectedAmount) : null);
+                dossier?.startingPrice ?? calculateStartingPrice(orientativeAmount);
               const hasReserve =
                 dossier !== null
                   ? dossier.hasReservePrice
@@ -277,16 +281,68 @@ export const AdminReviewScreen: React.FC<AdminReviewScreenProps> = ({
                 dossier !== null
                   ? dossier.reservePrice
                   : parsePositiveEuroAmount(d.reservePrice);
+              const finalAmount = dossier?.finalPrice ?? d.finalPrice ?? null;
               const isLocked = Boolean(
                 dossier?.isAuctionActive || selected.status === 'approved'
               );
+
+              const handleApplyAdminOrientative = () => {
+                const parsed = parsePositiveEuroAmount(adminOrientativeInput);
+                if (parsed === null || isLocked) {
+                  setAdminOrientativeNotice(
+                    'Introduce un importe válido mayor que 0 € antes de activar la subasta.'
+                  );
+                  return;
+                }
+                const nextStarting = calculateStartingPrice(parsed);
+                if (nextStarting === null) return;
+
+                if (dossier) {
+                  const res = attemptUpdatePrivatePricing(dossier, {
+                    orientativePrice: parsed,
+                    actorRole: 'admin',
+                    reserveAboveOrientativeConfirmed:
+                      dossier.hasReservePrice &&
+                      dossier.reservePrice !== null &&
+                      dossier.reservePrice > parsed
+                        ? dossier.reserveAboveOrientativeConfirmed
+                        : false,
+                  });
+                  if (!res.ok) {
+                    setAdminOrientativeNotice(res.errors[0]?.message ?? 'No se pudo actualizar.');
+                    return;
+                  }
+                  onUpdateSubmission(selected.id, {
+                    pricingDossier: res.dossier,
+                    draft: {
+                      ...d,
+                      orientativePrice: res.dossier.orientativePrice,
+                      orientativePriceSource: 'shitbid_admin',
+                      calculatedStartingPrice: res.dossier.startingPrice,
+                    },
+                  });
+                } else {
+                  onUpdateSubmission(selected.id, {
+                    draft: {
+                      ...d,
+                      orientativePrice: parsed,
+                      orientativePriceSource: 'shitbid_admin',
+                      calculatedStartingPrice: nextStarting,
+                    },
+                  });
+                }
+                setAdminOrientativeInput('');
+                setAdminOrientativeNotice(
+                  `Precio orientativo SHITBID actualizado a ${formatEuroAmount(parsed)} (nuevo precio de salida 20 %: ${formatEuroAmount(nextStarting)}).`
+                );
+              };
 
               return (
                 <div className="rounded-xl bg-[#111315] text-white p-3.5 text-xs space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="font-extrabold text-[#00C2D1] flex items-center gap-1.5 uppercase tracking-wide text-[11px]">
                       <Lock className="w-3.5 h-3.5" />
-                      Expediente económico privado (solo administración)
+                      Expediente económico (4 conceptos separados · solo administración)
                     </p>
                     <span
                       className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold ${
@@ -297,25 +353,23 @@ export const AdminReviewScreen: React.FC<AdminReviewScreenProps> = ({
                     >
                       {isLocked
                         ? 'Reserva bloqueada · Subasta activa'
-                        : 'Editable hasta activación'}
+                        : 'Editable antes de activación'}
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
                     <div className="rounded-lg bg-white/[0.06] p-2.5">
                       <span className="block text-[10px] font-bold text-white/60 uppercase">
-                        Importe deseado (privado)
+                        1. Orientativo SHITBID
                       </span>
                       <span className="text-sm font-extrabold text-white tabular-nums">
-                        {expectedAmount !== null
-                          ? formatEuroAmount(expectedAmount)
-                          : 'No indicado'}
+                        {formatEuroAmount(orientativeAmount)}
                       </span>
                     </div>
 
                     <div className="rounded-lg bg-white/[0.06] p-2.5">
                       <span className="block text-[10px] font-bold text-[#00C2D1] uppercase">
-                        Precio salida (20 % auto)
+                        2. Salida (20 % auto)
                       </span>
                       <span className="text-sm font-black text-[#00C2D1] tabular-nums">
                         {startingAmount !== null
@@ -326,7 +380,7 @@ export const AdminReviewScreen: React.FC<AdminReviewScreenProps> = ({
 
                     <div className="rounded-lg bg-white/[0.06] p-2.5">
                       <span className="block text-[10px] font-bold text-white/60 uppercase">
-                        Reserva privada
+                        3. Reserva privada
                       </span>
                       <span className="text-sm font-extrabold text-white tabular-nums">
                         {hasReserve
@@ -336,7 +390,60 @@ export const AdminReviewScreen: React.FC<AdminReviewScreenProps> = ({
                           : 'Sin reserva'}
                       </span>
                     </div>
+
+                    <div className="rounded-lg bg-white/[0.06] p-2.5">
+                      <span className="block text-[10px] font-bold text-white/60 uppercase">
+                        4. Precio final
+                      </span>
+                      <span className="text-sm font-extrabold text-white tabular-nums">
+                        {finalAmount !== null
+                          ? formatEuroAmount(finalAmount)
+                          : 'Pendiente cierre'}
+                      </span>
+                    </div>
                   </div>
+
+                  {!isLocked && (
+                    <div className="pt-2 border-t border-white/10 flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={adminOrientativeInput}
+                        onChange={(e) =>
+                          setAdminOrientativeInput(sanitizeEuroInput(e.target.value))
+                        }
+                        placeholder={`Ajustar orientativo SHITBID (actual ${formatEuroAmount(orientativeAmount)})`}
+                        className="flex-1 min-w-[200px] h-8 px-2.5 rounded-lg bg-white/10 border border-white/15 text-xs text-white placeholder:text-white/45 focus:outline-none focus:border-[#00C2D1]"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleApplyAdminOrientative}
+                        className="h-8 px-3 rounded-lg bg-[#00B5C2] hover:bg-[#00A4B0] text-[#0B0C0E] font-extrabold text-[11px] cursor-pointer whitespace-nowrap"
+                      >
+                        Fijar orientativo SHITBID
+                      </button>
+                    </div>
+                  )}
+
+                  {adminOrientativeNotice && (
+                    <p className="text-[11px] text-[#67E8F9] font-semibold">
+                      {adminOrientativeNotice}
+                    </p>
+                  )}
+
+                  {hasReserve &&
+                    reserveAmount !== null &&
+                    reserveAmount > orientativeAmount && (
+                      <p className="text-[11px] text-[#FDBA74] font-semibold">
+                        Reserva superior al precio orientativo SHITBID · Confirmación expresa del vendedor:{' '}
+                        <strong className="text-white">
+                          {dossier?.reserveAboveOrientativeConfirmed ||
+                          d.reserveAboveOrientativeConfirmed
+                            ? 'Confirmada'
+                            : 'Pendiente'}
+                        </strong>
+                      </p>
+                    )}
 
                   {!hasReserve && (
                     <p className="text-[11px] text-white/75">

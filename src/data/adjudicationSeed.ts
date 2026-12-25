@@ -11,8 +11,13 @@ import seat131EngineImg from '../assets/images/fb_engine_bay_1797940127396.jpg';
 export function buildSeat131AuctionClosureInput(): AuctionClosureInput {
   return {
     auctionId: 'SUB-2026-00125',
+    vehicleId: 'VEH-SEAT131-1976-00125',
+    sellerId: 'USR-SELL-00125',
+    buyerId: 'USR-BUY-00125',
     caseId: 'SB-2026-00125',
     state: 'closed_awarded',
+    finalAuctionState: 'closed_awarded',
+    reserveOutcome: 'no_reserve',
     finalPrice: 3250,
     awardedAt: '2026-12-24T11:30:00.000Z',
     vehicle: {

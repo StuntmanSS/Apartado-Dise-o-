@@ -4,11 +4,12 @@ import { VerificationStatus } from '../types';
 
 interface DemoSessionBarProps {
   isAuthenticated: boolean;
+  isAdminSession: boolean;
   verificationStatus: VerificationStatus;
   adminPendingCount: number;
   isAdminActive: boolean;
   isAdjudicationActive?: boolean;
-  onSwitchMode: (authenticated: boolean) => void;
+  onSelectRole: (mode: 'guest' | 'user' | 'admin') => void;
   onChangeVerification: (status: VerificationStatus) => void;
   onOpenAdminReview: () => void;
   onOpenAdjudications?: () => void;
@@ -16,15 +17,22 @@ interface DemoSessionBarProps {
 
 export const DemoSessionBar: React.FC<DemoSessionBarProps> = ({
   isAuthenticated,
+  isAdminSession,
   verificationStatus,
   adminPendingCount,
   isAdminActive,
   isAdjudicationActive = false,
-  onSwitchMode,
+  onSelectRole,
   onChangeVerification,
   onOpenAdminReview,
   onOpenAdjudications,
 }) => {
+  const activeMode: 'guest' | 'user' | 'admin' = isAdminSession
+    ? 'admin'
+    : isAuthenticated
+      ? 'user'
+      : 'guest';
+
   return (
     <div className="w-full bg-white border-b border-black/[0.06]">
       <div className="max-w-5xl mx-auto px-3 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2">
@@ -35,15 +43,15 @@ export const DemoSessionBar: React.FC<DemoSessionBarProps> = ({
 
           <div
             role="group"
-            aria-label="Cambiar estado de sesión simulada"
+            aria-label="Cambiar rol de sesión simulada"
             className="inline-flex items-center p-0.5 bg-[#EDF1F4] rounded-lg"
           >
             <button
               type="button"
-              onClick={() => onSwitchMode(false)}
-              aria-pressed={!isAuthenticated}
+              onClick={() => onSelectRole('guest')}
+              aria-pressed={activeMode === 'guest'}
               className={`px-2.5 py-1 text-[11px] font-bold rounded-md whitespace-nowrap transition-all cursor-pointer ${
-                !isAuthenticated
+                activeMode === 'guest'
                   ? 'bg-[#111315] text-white shadow-xs'
                   : 'text-[#525A62] hover:text-[#111315]'
               }`}
@@ -52,19 +60,31 @@ export const DemoSessionBar: React.FC<DemoSessionBarProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => onSwitchMode(true)}
-              aria-pressed={isAuthenticated}
+              onClick={() => onSelectRole('user')}
+              aria-pressed={activeMode === 'user'}
               className={`px-2.5 py-1 text-[11px] font-bold rounded-md whitespace-nowrap transition-all cursor-pointer ${
-                isAuthenticated
+                activeMode === 'user'
                   ? 'bg-[#00A8B5] text-white shadow-xs'
                   : 'text-[#525A62] hover:text-[#111315]'
               }`}
             >
               Identificado
             </button>
+            <button
+              type="button"
+              onClick={() => onSelectRole('admin')}
+              aria-pressed={activeMode === 'admin'}
+              className={`px-2.5 py-1 text-[11px] font-bold rounded-md whitespace-nowrap transition-all cursor-pointer ${
+                activeMode === 'admin'
+                  ? 'bg-[#0B0C0E] text-[#00D4E4] shadow-xs'
+                  : 'text-[#525A62] hover:text-[#111315]'
+              }`}
+            >
+              Admin (Demo)
+            </button>
           </div>
 
-          {isAuthenticated && (
+          {isAuthenticated && !isAdminSession && (
             <div
               role="group"
               aria-label="Cambiar estado de verificación simulado"

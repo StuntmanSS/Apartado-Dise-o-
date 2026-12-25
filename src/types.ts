@@ -36,7 +36,12 @@ export interface Vehicle {
   auctionStatus?: 'live' | 'upcoming';
   startsInSeconds?: number;
   currentBid: number;
+  /** Estimación independiente determinada por SHITBID (no vinculante). */
+  orientativePrice?: number;
+  /** Precio de salida automático = 20 % del precio orientativo SHITBID. */
   startingPrice?: number;
+  /** Precio final real de cierre tras pujas (null mientras siga abierta o sin adjudicar). */
+  finalPrice?: number | null;
   initialRemainingSeconds: number;
   imageUrl: string;
   imageAlt: string;
@@ -343,14 +348,21 @@ export interface PublishDraft {
   descriptionBuyerCircumstances: string;
   descriptionAdditionalNotes: string;
 
-  // Importe esperado (privado), precio de salida automático (20 %) y reserva privada
-  expectedPrice: string;
+  // 4 conceptos económicos independientes:
+  // 1) orientativePrice (SHITBID), 2) calculatedStartingPrice (20 %), 3) reservePrice (privado opcional), 4) finalPrice (resultado de pujas)
+  orientativePrice?: number | null;
+  orientativePriceSource?: 'shitbid_auto' | 'shitbid_admin';
   calculatedStartingPrice?: number | null;
   reserveChoice?: '' | 'with_reserve' | 'without_reserve';
   hasReservePrice: boolean;
   reservePrice: string;
+  reserveAboveOrientativeConfirmed?: boolean;
+  reserveAboveOrientativeConfirmedAt?: string | null;
   noReserveAccepted?: boolean;
   noReserveAcceptedAt?: string | null;
+  finalPrice?: number | null;
+  /** Campo heredado solo para compatibilidad histórica con borradores antiguos. No se usa para calcular el precio de salida. */
+  expectedPrice: string;
 
   // Específico de Proyecto
   projectPhotos: UploadedPhoto[];
@@ -364,13 +376,23 @@ export interface PublishDraft {
 }
 
 export interface PrivatePricingDossier {
-  expectedPrice: number;
+  /** 1. Estimación independiente de SHITBID (no editable por el vendedor ni afectada por la reserva). */
+  orientativePrice: number;
+  orientativePriceSource?: 'shitbid_auto' | 'shitbid_admin';
+  /** 2. Precio de salida automático = orientativePrice × 0,20. */
   startingPrice: number;
+  /** 3. Modalidad y precio de reserva privado opcional del vendedor (>= startingPrice). */
   reserveChoice: 'with_reserve' | 'without_reserve';
   hasReservePrice: boolean;
   reservePrice: number | null;
+  reserveAboveOrientativeConfirmed: boolean;
+  reserveAboveOrientativeConfirmedAt: string | null;
   noReserveAccepted: boolean;
   noReserveAcceptedAt: string | null;
+  /** 4. Precio final real de adjudicación tras cierre de subasta (null hasta adjudicación válida). */
+  finalPrice: number | null;
+  /** Campo heredado opcional solo para compatibilidad con expedientes antiguos ya almacenados. */
+  expectedPrice?: number;
   sellerEmail: string;
   category: PublishCategory;
   isAuctionActive: boolean;

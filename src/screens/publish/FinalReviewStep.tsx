@@ -18,6 +18,7 @@ import {
   calculateStartingPrice,
   formatEuroAmount,
   parsePositiveEuroAmount,
+  resolveDraftOrientativePrice,
   validateAuctionPricing,
 } from '../../utils/auctionPricing';
 import { formatItvStatus } from '../../utils/listingFormatters';
@@ -82,15 +83,15 @@ export const FinalReviewStep: React.FC<FinalReviewStepProps> = ({
     [draft.make, draft.model, draft.version].filter(Boolean).join(' ') ||
     'Vehículo sin título todavía';
 
-  const parsedExpected = parsePositiveEuroAmount(draft.expectedPrice);
-  const computedStartingPrice =
-    parsedExpected !== null ? calculateStartingPrice(parsedExpected) : null;
+  const orientativePrice = resolveDraftOrientativePrice(draft);
+  const computedStartingPrice = calculateStartingPrice(orientativePrice);
   const parsedReserve = parsePositiveEuroAmount(draft.reservePrice);
   const pricingValidation = validateAuctionPricing({
-    expectedPrice: draft.expectedPrice,
+    orientativePrice,
     reserveChoice: draft.reserveChoice,
     hasReservePrice: draft.hasReservePrice,
     reservePrice: draft.reservePrice,
+    reserveAboveOrientativeConfirmed: draft.reserveAboveOrientativeConfirmed,
     noReserveAccepted: draft.noReserveAccepted,
   });
 
@@ -394,7 +395,7 @@ export const FinalReviewStep: React.FC<FinalReviewStepProps> = ({
                     <span className="text-base font-black text-[#009AA6] tabular-nums">
                       {computedStartingPrice !== null
                         ? formatEuroAmount(computedStartingPrice)
-                        : 'Pendiente de importe deseado'}
+                        : '—'}
                     </span>
                   </div>
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#111315] text-[#00C2D1] text-[10px] font-extrabold">
@@ -406,26 +407,27 @@ export const FinalReviewStep: React.FC<FinalReviewStepProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <span className="block text-[10px] font-bold text-[#5B636B] uppercase">
-                      Cantidad deseada (privada)
+                      Precio orientativo SHITBID
                     </span>
                     <span className="font-extrabold text-[#111315] tabular-nums">
-                      {parsedExpected !== null
-                        ? formatEuroAmount(parsedExpected)
-                        : 'Sin indicar'}
+                      {formatEuroAmount(orientativePrice)}
                     </span>
                   </div>
                   <div className="text-right">
                     <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#5B636B] uppercase">
                       <Lock className="w-3 h-3 text-[#007B85]" />
-                      Modalidad de reserva (privada)
+                      Reserva privada (confidencial)
                     </span>
                     <span className="block font-extrabold text-[#111315] tabular-nums">
                       {draft.reserveChoice === 'with_reserve' ||
                       (draft.reserveChoice !== 'without_reserve' && draft.hasReservePrice)
                         ? parsedReserve !== null &&
                           computedStartingPrice !== null &&
-                          parsedReserve > computedStartingPrice
-                          ? `Reserva privada · ${formatEuroAmount(parsedReserve)}`
+                          parsedReserve >= computedStartingPrice
+                          ? parsedReserve > orientativePrice &&
+                            !draft.reserveAboveOrientativeConfirmed
+                            ? `Reserva ${formatEuroAmount(parsedReserve)} (falta confirmación)`
+                            : `Reserva privada · ${formatEuroAmount(parsedReserve)}`
                           : 'Reserva pendiente de importe válido'
                         : draft.reserveChoice === 'without_reserve'
                           ? draft.noReserveAccepted

@@ -32,9 +32,11 @@ import { VisualDocumentModalState } from './AdjudicationModals';
 interface BillingSectionProps {
   dossier: AdjudicationCase;
   onOpenDoc: (doc: Exclude<VisualDocumentModalState, null>) => void;
+  onLogArchiveAction?: (actionLabel: string, docTitle: string) => void;
 }
 
 function triggerDirectPdfDownload(pdfDataUrl: string, fileName: string) {
+  if (!pdfDataUrl) return;
   const a = document.createElement('a');
   a.href = pdfDataUrl;
   a.download = fileName;
@@ -46,6 +48,7 @@ function triggerDirectPdfDownload(pdfDataUrl: string, fileName: string) {
 export const EconomicDocumentationSection: React.FC<BillingSectionProps> = ({
   dossier,
   onOpenDoc,
+  onLogArchiveAction,
 }) => {
   const renderPartyBilling = (role: ParticipantRole) => {
     const p = role === 'buyer' ? dossier.buyer : dossier.seller;
@@ -176,15 +179,19 @@ export const EconomicDocumentationSection: React.FC<BillingSectionProps> = ({
             Ver justificante bancario
           </button>
 
-          {latestReceipt && (
+          {latestReceipt && latestReceipt.pdfDataUrl && (
             <button
               type="button"
-              onClick={() =>
+              onClick={() => {
                 triggerDirectPdfDownload(
                   latestReceipt.pdfDataUrl,
                   latestReceipt.fileName
-                )
-              }
+                );
+                onLogArchiveAction?.(
+                  'Descarga directa de justificante PDF',
+                  latestReceipt.fileName
+                );
+              }}
               className="h-10 px-3.5 rounded-xl bg-[#E6F8F9] hover:bg-[#D2F3F6] border border-[#00B5C2]/35 text-[#007B85] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               <Download className="w-3.5 h-3.5" />
@@ -230,15 +237,19 @@ export const RefundsAndRectificationsSection: React.FC<RefundsSectionProps> = ({
   onRegisterRefund,
   onOpenDoc,
 }) => {
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const compactDate = todayIso.replace(/-/g, '');
   const [role, setRole] = useState<ParticipantRole>('buyer');
   const [reason, setReason] = useState(
-    'Devolución parcial acordada por incidencia administrativa demostrativa'
+    'Devolución acordada por incidencia administrativa documentada'
   );
   const [amountStr, setAmountStr] = useState(
     String(dossier.buyer.commissionAmount)
   );
-  const [date, setDate] = useState('2026-12-24');
-  const [refundBankRef, setRefundBankRef] = useState('DEV-TRF-20261224-001');
+  const [date, setDate] = useState(todayIso);
+  const [refundBankRef, setRefundBankRef] = useState(
+    `DEV-${dossier.id}-${compactDate}-${String(dossier.refunds.length + 1).padStart(2, '0')}`
+  );
   const [status, setStatus] = useState<RefundStatus>('completado');
   const [issueRectifying, setIssueRectifying] = useState(true);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(
@@ -247,6 +258,12 @@ export const RefundsAndRectificationsSection: React.FC<RefundsSectionProps> = ({
 
   const selectedParticipant = role === 'buyer' ? dossier.buyer : dossier.seller;
   const hasOriginalInvoice = Boolean(selectedParticipant.invoice);
+  const alreadyRefunded = dossier.refunds
+    .filter((r) => r.role === role)
+    .reduce((acc, r) => acc + r.amount, 0);
+  const remainingRefundable = selectedParticipant.invoice
+    ? Math.max(0, Math.round((selectedParticipant.invoice.amountTotal - alreadyRefunded) * 100) / 100)
+    : 0;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -290,6 +307,15 @@ export const RefundsAndRectificationsSection: React.FC<RefundsSectionProps> = ({
           <p className="text-xs font-extrabold text-[#111315]">
             Registrar devolución o rectificación
           </p>
+          {hasOriginalInvoice && (
+            <p className="text-[11px] font-semibold text-[#5B636B] tabular-nums">
+              Facturado: <strong>{formatEur(selectedParticipant.invoice!.amountTotal)}</strong> · Ya devuelto:{' '}
+              <strong>{formatEur(alreadyRefunded)}</strong> · Disponible:{' '}
+              <strong className={remainingRefundable > 0 ? 'text-[#007B85]' : 'text-[#B91C1C]'}>
+                {formatEur(remainingRefundable)}
+              </strong>
+            </p>
+          )}
 
           <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#F2F4F6]">
             {(
@@ -494,12 +520,14 @@ interface AccountingArchiveSectionProps {
   dossier: AdjudicationCase;
   folderSummary: AccountingFolderSummary;
   onOpenDoc: (doc: Exclude<VisualDocumentModalState, null>) => void;
+  onLogArchiveAction?: (actionLabel: string, docTitle: string) => void;
 }
 
 export const AccountingArchiveSection: React.FC<AccountingArchiveSectionProps> = ({
   dossier,
   folderSummary,
   onOpenDoc,
+  onLogArchiveAction,
 }) => {
   const handleItemPreview = (
     previewType: AccountingFolderSummary['items'][number]['previewType']
@@ -656,15 +684,19 @@ export const AccountingArchiveSection: React.FC<AccountingArchiveSectionProps> =
                   </button>
                 )}
 
-                {uploadedReceipt && (
+                {uploadedReceipt && uploadedReceipt.pdfDataUrl && (
                   <button
                     type="button"
-                    onClick={() =>
+                    onClick={() => {
                       triggerDirectPdfDownload(
                         uploadedReceipt.pdfDataUrl,
                         uploadedReceipt.fileName
-                      )
-                    }
+                      );
+                      onLogArchiveAction?.(
+                        'Descarga directa desde archivo contable',
+                        uploadedReceipt.fileName
+                      );
+                    }}
                     className="h-8 px-2.5 rounded-lg bg-[#E6F8F9] hover:bg-[#D2F3F6] text-[#007B85] text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                   >
                     <Download className="w-3 h-3" />

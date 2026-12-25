@@ -18,10 +18,17 @@ export type AuctionClosureReason =
   | 'cancelled'
   | 'reserve_not_met';
 
+export type ReserveOutcome = 'no_reserve' | 'reserve_met';
+
 export interface AuctionClosureInput {
   auctionId: string;
+  vehicleId: string;
+  sellerId: string;
+  buyerId: string | null;
   caseId?: string;
   state: AuctionClosureReason;
+  finalAuctionState?: AuctionClosureReason;
+  reserveOutcome?: ReserveOutcome;
   finalPrice: number;
   awardedAt: string;
   vehicle: AdjudicationVehicleInfo;
@@ -133,6 +140,8 @@ export interface BankReceiptUpload {
   receivedAt: string;
   privateStoragePath: string;
   pdfDataUrl: string;
+  /** True si los bytes solo se mantienen en memoria de sesión por límite de cuota de localStorage. */
+  sessionOnlyBytes?: boolean;
   validationSummary: {
     realPdfHeader: boolean;
     withinSizeLimit: boolean;
@@ -236,11 +245,72 @@ export interface RefundRecord {
   recordedAt: string;
 }
 
+export type PostReleaseStatus =
+  | 'en_plazo_30_dias'
+  | 'pausado_por_incidencia'
+  | 'prorroga_15_dias'
+  | 'compraventa_confirmada'
+  | 'cerrado_por_inactividad';
+
+export interface PartySaleConfirmation {
+  confirmed: boolean;
+  confirmedAt: string | null;
+  confirmedBy: string | null;
+  notes?: string;
+}
+
+export interface PostReleaseIncident {
+  id: string;
+  openedBy: ParticipantRole;
+  openedByName: string;
+  openedAt: string;
+  reason: string;
+  active: boolean;
+  resolvedAt: string | null;
+  resolvedBy: string | null;
+  resolutionNotes: string | null;
+}
+
+export interface PostReleaseExtension {
+  extraDays: 15;
+  requestedAt: string | null;
+  buyerAccepted: boolean;
+  buyerAcceptedAt: string | null;
+  sellerAccepted: boolean;
+  sellerAcceptedAt: string | null;
+  activated: boolean;
+  activatedAt: string | null;
+}
+
+export interface PostReleaseWarningRecord {
+  id: string;
+  milestoneKey: 'day_20' | 'day_27' | 'day_29_final_24h' | 'inactivity_expired';
+  label: string;
+  scheduledFor: string;
+  triggeredAt: string | null;
+  /** Honesto: sin cron en servidor, el aviso solo se evalúa cuando se abre la app o se ejecuta evaluación manual. */
+  status: 'programado_pendiente_backend' | 'evaluado_en_cliente';
+  simulatedExecutionNote: string;
+}
+
 export interface PostReleaseProcedure {
   startedAt: string;
   deadlineAt: string;
+  baseNaturalDays: 30;
   naturalDays: number;
-  status: 'en_plazo_30_dias' | 'compraventa_confirmada';
+  pausedAt: string | null;
+  accumulatedPausedMs: number;
+  status: PostReleaseStatus;
+  buyerConfirmation: PartySaleConfirmation;
+  sellerConfirmation: PartySaleConfirmation;
+  incidents: PostReleaseIncident[];
+  extension15Days: PostReleaseExtension;
+  warnings: PostReleaseWarningRecord[];
+  closedAt: string | null;
+  closedReason: string | null;
+  /** Cierre por inactividad NUNCA cuenta como venta completada ni suma a estadísticas del vendedor. */
+  countsAsCompletedSale: boolean;
+  addsToSellerStats: boolean;
   notes: string;
 }
 
@@ -255,6 +325,7 @@ export interface AuditLogEntry {
     | 'confirmacion_pago'
     | 'facturacion'
     | 'liberacion_contactos'
+    | 'procedimiento_30d'
     | 'reembolso'
     | 'archivo_contable';
   title: string;
@@ -311,9 +382,17 @@ export interface BankReconciliationEntry {
 export interface AdjudicationCase {
   id: string;
   auctionId: string;
+  vehicleId: string;
+  sellerId: string;
+  buyerId: string;
+  reserveOutcome: ReserveOutcome;
+  finalAuctionState: 'closed_awarded';
   createdAt: string;
   awardedAt: string;
+  /** Precio definitivo del remate. Inmutable tras el cierre de la subasta. */
   finalPrice: number;
+  finalPriceLocked: true;
+  finalPriceIntegrityHash: string;
   vehicle: AdjudicationVehicleInfo;
   status: AdjudicationCaseStatus;
   buyer: ParticipantPaymentRecord;
@@ -328,4 +407,20 @@ export interface AdjudicationCase {
   economicClosedAt: string | null;
   adminNotifications: AdminReceiptNotification[];
   auditLog: AuditLogEntry[];
+}
+
+/**
+ * Vista estrictamente acotada para el portal de subida de justificantes:
+ * solo expone los datos del participante titular del token y los metadatos mínimos del expediente.
+ * Nunca incluye datos personales ni token de la contraparte.
+ */
+export interface ReceiptPortalScopedContext {
+  caseId: string;
+  auctionId: string;
+  caseStatus: AdjudicationCaseStatus;
+  paymentDeadlineAt: string;
+  vehicleTitle: string;
+  vehiclePlate: string;
+  vehicleYear: number;
+  participant: ParticipantPaymentRecord;
 }

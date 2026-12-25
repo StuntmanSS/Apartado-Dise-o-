@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -12,7 +12,11 @@ import {
   ShieldCheck,
   Upload,
 } from 'lucide-react';
-import { AdjudicationCase, BankReceiptUpload } from '../types/adjudication';
+import {
+  BankReceiptUpload,
+  ParticipantRole,
+  ReceiptPortalScopedContext,
+} from '../types/adjudication';
 import {
   buildDemoReceiptPdfBytes,
   DEFAULT_MAX_RECEIPT_PDF_BYTES,
@@ -20,21 +24,38 @@ import {
   formatEur,
   formatFileSize,
   getParticipantVisualSignal,
-  receiveParticipantPdfReceipt,
   SHITBID_DEMO_BANK,
-  validateReceiptUploadToken,
 } from '../utils/adjudicationEngine';
 
+export type ReceiptPortalValidationState =
+  | { valid: true; context: ReceiptPortalScopedContext }
+  | {
+      valid: false;
+      code: 'TOKEN_INVALID' | 'TOKEN_EXPIRED' | 'TOKEN_TAMPERED';
+      reason: string;
+    };
+
+export interface ReceiptPortalUploadPayload {
+  fileName: string;
+  mimeType: string;
+  bytes: Uint8Array;
+  attemptedCaseId?: string;
+  attemptedRole?: ParticipantRole;
+}
+
 interface ReceiptUploadPortalScreenProps {
-  dossier: AdjudicationCase;
-  token: string;
-  onUpdateDossier: (next: AdjudicationCase) => void;
+  portalState: ReceiptPortalValidationState;
+  onSubmitReceipt: (
+    payload: ReceiptPortalUploadPayload
+  ) =>
+    | { ok: true; upload: BankReceiptUpload }
+    | { ok: false; code: string; error: string };
   onBackToAdmin: () => void;
 }
 
 export const ReceiptUploadPortalScreen: React.FC<
   ReceiptUploadPortalScreenProps
-> = ({ dossier, token, onUpdateDossier, onBackToAdmin }) => {
+> = ({ portalState, onSubmitReceipt, onBackToAdmin }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [uploadError, setUploadError] = useState<{
@@ -44,12 +65,8 @@ export const ReceiptUploadPortalScreen: React.FC<
   const [lastUpload, setLastUpload] = useState<BankReceiptUpload | null>(null);
   const [showSecurityTests, setShowSecurityTests] = useState(false);
 
-  const tokenCheck = useMemo(
-    () => validateReceiptUploadToken(dossier, token),
-    [dossier, token]
-  );
-
   const triggerPdfDownload = (upload: BankReceiptUpload) => {
+    if (!upload.pdfDataUrl) return;
     const a = document.createElement('a');
     a.href = upload.pdfDataUrl;
     a.download = upload.fileName;
@@ -58,31 +75,15 @@ export const ReceiptUploadPortalScreen: React.FC<
     document.body.removeChild(a);
   };
 
-  const processUpload = (params: {
-    fileName: string;
-    mimeType: string;
-    bytes: Uint8Array;
-    attemptedCaseId?: string;
-    attemptedRole?: 'buyer' | 'seller';
-  }) => {
+  const processUpload = (params: ReceiptPortalUploadPayload) => {
     setUploadError(null);
-    const result = receiveParticipantPdfReceipt({
-      dossier,
-      token,
-      fileName: params.fileName,
-      mimeType: params.mimeType,
-      bytes: params.bytes,
-      maxBytes: DEFAULT_MAX_RECEIPT_PDF_BYTES,
-      attemptedCaseId: params.attemptedCaseId,
-      attemptedRole: params.attemptedRole,
-    });
+    const result = onSubmitReceipt(params);
 
     if (!result.ok) {
       setUploadError({ code: result.code, message: result.error });
       return;
     }
 
-    onUpdateDossier(result.dossier);
     setLastUpload(result.upload);
   };
 
@@ -100,16 +101,16 @@ export const ReceiptUploadPortalScreen: React.FC<
   };
 
   const handleDemoValidPdf = () => {
-    if (!tokenCheck.valid) return;
-    const p = tokenCheck.participant;
+    if (!portalState.valid) return;
+    const { context } = portalState;
+    const p = context.participant;
     const nextVersion = p.receiptUploads.length + 1;
     const roleSlug = p.role === 'buyer' ? 'Comprador' : 'Vendedor';
-    const bankRef =
-      p.role === 'buyer'
-        ? `TRF-20261224-C7F82A1-V${nextVersion}`
-        : `TRF-20261224-V9D31B4-V${nextVersion}`;
+    const compactDate = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const conceptTail = p.bankConcept.replace(/[^A-Za-z0-9]/g, '').slice(-6);
+    const bankRef = `TRF-${compactDate}-${p.role === 'buyer' ? 'C' : 'V'}${conceptTail}-V${nextVersion}`;
     const bytes = buildDemoReceiptPdfBytes({
-      caseId: dossier.id,
+      caseId: context.caseId,
       participantName: p.fullName,
       role: p.role,
       bankConcept: p.bankConcept,
@@ -122,7 +123,7 @@ export const ReceiptUploadPortalScreen: React.FC<
     });
 
     processUpload({
-      fileName: `Justificante_${dossier.id}_${roleSlug}_v${nextVersion}.pdf`,
+      fileName: `Justificante_${context.caseId}_${roleSlug}_v${nextVersion}.pdf`,
       mimeType: 'application/pdf',
       bytes,
     });
@@ -131,8 +132,8 @@ export const ReceiptUploadPortalScreen: React.FC<
   const handleTestSecurityCase = (
     scenario: 'non_pdf' | 'js_pdf' | 'duplicate' | 'tamper_case'
   ) => {
-    if (!tokenCheck.valid) return;
-    const p = tokenCheck.participant;
+    if (!portalState.valid) return;
+    const p = portalState.context.participant;
 
     if (scenario === 'non_pdf') {
       const fakeBytes = new TextEncoder().encode(
@@ -159,7 +160,7 @@ export const ReceiptUploadPortalScreen: React.FC<
 
     if (scenario === 'duplicate') {
       const latest = p.receiptUploads[0];
-      if (!latest) {
+      if (!latest || !latest.pdfDataUrl) {
         setUploadError({
           code: 'INFO',
           message:
@@ -199,7 +200,7 @@ export const ReceiptUploadPortalScreen: React.FC<
     });
   };
 
-  if (!tokenCheck.valid) {
+  if (!portalState.valid) {
     return (
       <section
         aria-label="Acceso bloqueado a recepción de justificantes"
@@ -212,13 +213,13 @@ export const ReceiptUploadPortalScreen: React.FC<
             </div>
             <div>
               <p className="text-xs font-extrabold text-[#B91C1C]">
-                Enlace privado bloqueado ({tokenCheck.code})
+                Enlace privado bloqueado ({portalState.code})
               </p>
               <h1 className="text-xl font-black text-[#0B0C0E] mt-0.5">
                 No es posible abrir esta página de carga
               </h1>
               <p className="text-sm text-[#4B535C] mt-1.5 leading-relaxed">
-                {tokenCheck.reason}
+                {portalState.reason}
               </p>
             </div>
           </div>
@@ -238,10 +239,15 @@ export const ReceiptUploadPortalScreen: React.FC<
     );
   }
 
-  const { participant, tokenData } = tokenCheck;
+  const { context } = portalState;
+  const participant = context.participant;
+  const tokenData = participant.uploadToken;
   const isBuyer = participant.role === 'buyer';
   const signal = getParticipantVisualSignal(participant);
   const latestUpload = lastUpload ?? participant.receiptUploads[0] ?? null;
+  const uploadBlocked =
+    participant.paymentStatus === 'confirmed' ||
+    context.caseStatus === 'expediente_cerrado';
 
   return (
     <section
@@ -312,7 +318,7 @@ export const ReceiptUploadPortalScreen: React.FC<
               {tokenData.caseId} · {tokenData.auctionId}
             </span>
             <span className="text-[11px] text-white/75 block truncate">
-              {dossier.vehicle.title} ({dossier.vehicle.plate})
+              {context.vehicleTitle} ({context.vehiclePlate})
             </span>
           </div>
 
@@ -403,60 +409,76 @@ export const ReceiptUploadPortalScreen: React.FC<
           </p>
         </div>
 
-        {/* Dropzone + input file real */}
-        <div
-          onDragOver={(e) => {
-            e.preventDefault();
-            setIsDragging(true);
-          }}
-          onDragLeave={() => setIsDragging(false)}
-          onDrop={(e) => {
-            e.preventDefault();
-            setIsDragging(false);
-            const file = e.dataTransfer.files?.[0];
-            void handleRealFile(file);
-          }}
-          className={`rounded-2xl border-2 border-dashed p-6 sm:p-8 text-center transition-colors ${
-            isDragging
-              ? 'border-[#00B5C2] bg-[#E6F8F9]'
-              : 'border-black/15 bg-[#FAFBFD] hover:border-[#00B5C2]/70'
-          }`}
-        >
-          <div className="w-12 h-12 rounded-2xl bg-[#0B0C0E] text-[#00C2D1] flex items-center justify-center mx-auto">
-            <Upload className="w-6 h-6" />
+        {/* Dropzone + input file real (bloqueado si el pago ya está confirmado o el expediente cerrado) */}
+        {uploadBlocked ? (
+          <div className="rounded-2xl border border-[#16A34A]/35 bg-[#F0FDF4] p-5 text-xs text-[#14532D] space-y-1.5">
+            <p className="font-black text-sm flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-[#16A34A]" />
+              {context.caseStatus === 'expediente_cerrado'
+                ? 'Expediente cerrado: carga de justificantes desactivada'
+                : 'Comisión ya confirmada por administración'}
+            </p>
+            <p className="leading-relaxed">
+              {context.caseStatus === 'expediente_cerrado'
+                ? 'Este expediente de adjudicación se encuentra cerrado y no admite nuevos documentos.'
+                : 'Tu ingreso bancario ya ha sido comprobado y confirmado. No se admiten nuevos justificantes para este pago.'}
+            </p>
           </div>
-          <p className="text-sm font-extrabold text-[#111315] mt-3">
-            Arrastra aquí tu justificante PDF o selecciónalo desde tu dispositivo
-          </p>
-          <p className="text-xs text-[#5B636B] mt-1">
-            Validación automática: cabecera %PDF real · tamaño · integridad · sin scripts · sin duplicados
-          </p>
+        ) : (
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDragging(true);
+            }}
+            onDragLeave={() => setIsDragging(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setIsDragging(false);
+              const file = e.dataTransfer.files?.[0];
+              void handleRealFile(file);
+            }}
+            className={`rounded-2xl border-2 border-dashed p-6 sm:p-8 text-center transition-colors ${
+              isDragging
+                ? 'border-[#00B5C2] bg-[#E6F8F9]'
+                : 'border-black/15 bg-[#FAFBFD] hover:border-[#00B5C2]/70'
+            }`}
+          >
+            <div className="w-12 h-12 rounded-2xl bg-[#0B0C0E] text-[#00C2D1] flex items-center justify-center mx-auto">
+              <Upload className="w-6 h-6" />
+            </div>
+            <p className="text-sm font-extrabold text-[#111315] mt-3">
+              Arrastra aquí tu justificante PDF o selecciónalo desde tu dispositivo
+            </p>
+            <p className="text-xs text-[#5B636B] mt-1">
+              Validación automática completa: cabecera %PDF real · tamaño · integridad %%EOF · escaneo íntegro sin scripts · sin duplicados
+            </p>
 
-          <div className="mt-5 flex flex-col sm:flex-row items-center justify-center gap-2.5">
-            <label className="w-full sm:w-auto h-11 px-5 rounded-xl bg-[#00B5C2] hover:bg-[#009AA6] text-white text-xs font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow-[0_6px_16px_rgba(0,181,194,0.28)]">
-              <FileText className="w-4 h-4" />
-              Seleccionar archivo PDF
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="application/pdf,.pdf"
-                onChange={(e) => void handleRealFile(e.target.files?.[0])}
-                className="hidden"
-              />
-            </label>
+            <div className="mt-5 flex flex-col sm:flex-row items-center justify-center gap-2.5">
+              <label className="w-full sm:w-auto h-11 px-5 rounded-xl bg-[#00B5C2] hover:bg-[#009AA6] text-white text-xs font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow-[0_6px_16px_rgba(0,181,194,0.28)]">
+                <FileText className="w-4 h-4" />
+                Seleccionar archivo PDF
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="application/pdf,.pdf"
+                  onChange={(e) => void handleRealFile(e.target.files?.[0])}
+                  className="hidden"
+                />
+              </label>
 
-            <button
-              type="button"
-              onClick={handleDemoValidPdf}
-              className="w-full sm:w-auto h-11 px-4 rounded-xl bg-[#0B0C0E] hover:bg-[#23272B] text-white text-xs font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <FileCheck2 className="w-4 h-4 text-[#00C2D1]" />
-              {participant.receiptUploads.length > 0
-                ? `Enviar nuevo PDF demo (v${participant.receiptUploads.length + 1})`
-                : 'Simular envío de justificante PDF válido'}
-            </button>
+              <button
+                type="button"
+                onClick={handleDemoValidPdf}
+                className="w-full sm:w-auto h-11 px-4 rounded-xl bg-[#0B0C0E] hover:bg-[#23272B] text-white text-xs font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <FileCheck2 className="w-4 h-4 text-[#00C2D1]" />
+                {participant.receiptUploads.length > 0
+                  ? `Enviar nuevo PDF demo (v${participant.receiptUploads.length + 1})`
+                  : 'Simular envío de justificante PDF válido'}
+              </button>
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Error de validación en tiempo real */}
         {uploadError && (
@@ -492,7 +514,7 @@ export const ReceiptUploadPortalScreen: React.FC<
                   {lastUpload.fileName}
                 </h3>
                 <p className="text-xs text-[#7C2D12] mt-1 leading-relaxed">
-                  Tu justificante ha sido validado y guardado de forma privada en el expediente <strong>{dossier.id}</strong>. El estado documental pasa a <strong>JUSTIFICANTE RECIBIDO (NARANJA)</strong>. El pago permanecerá <strong>PENDIENTE DE CONFIRMACIÓN</strong> hasta que administración verifique el ingreso efectivo en banco.
+                  Tu justificante ha sido validado y guardado de forma privada en el expediente <strong>{context.caseId}</strong>. El estado documental pasa a <strong>JUSTIFICANTE RECIBIDO (NARANJA)</strong>. El pago permanecerá <strong>PENDIENTE DE CONFIRMACIÓN</strong> hasta que administración verifique el ingreso efectivo en banco.
                 </p>
               </div>
             </div>

@@ -58,8 +58,10 @@ export const PaymentConfirmModal: React.FC<PaymentConfirmModalProps> = ({
   const participant = role === 'buyer' ? dossier.buyer : dossier.seller;
   const latestPdf = participant.receiptUploads[0] ?? null;
   const roleLabel = role === 'buyer' ? 'COMPRADOR' : 'VENDEDOR';
-  const defaultRef =
-    role === 'buyer' ? 'TRF-20261224-C7F82A1' : 'TRF-20261224-V9D31B4';
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const compactDate = todayIso.replace(/-/g, '');
+  const conceptTail = participant.bankConcept.replace(/[^A-Za-z0-9]/g, '').slice(-6);
+  const defaultRef = `TRF-${compactDate}-${role === 'buyer' ? 'C' : 'V'}${conceptTail}`;
   const defaultReceipt =
     latestPdf?.fileName ??
     (role === 'buyer'
@@ -67,7 +69,7 @@ export const PaymentConfirmModal: React.FC<PaymentConfirmModalProps> = ({
       : `Justificante_${dossier.id}_Vendedor.pdf`);
 
   const [amountStr, setAmountStr] = useState(String(participant.commissionAmount));
-  const [receivedDate, setReceivedDate] = useState('2026-12-24');
+  const [receivedDate, setReceivedDate] = useState(todayIso);
   const [bankReference, setBankReference] = useState(defaultRef);
   const [receiptFileName, setReceiptFileName] = useState(defaultReceipt);
   const [receiptNotes, setReceiptNotes] = useState(
@@ -75,7 +77,7 @@ export const PaymentConfirmModal: React.FC<PaymentConfirmModalProps> = ({
       ? `Justificante PDF ${latestPdf.fileName} cotejado frente al extracto bancario ${SHITBID_DEMO_BANK.bankName} con concepto exacto ${participant.bankConcept}.`
       : `Ingreso comprobado en extracto bancario ${SHITBID_DEMO_BANK.bankName} con concepto exacto ${participant.bankConcept}.`
   );
-  const [verifiedBy, setVerifiedBy] = useState(adminName);
+  const verifiedBy = adminName;
   const [bankDeclarationAccepted, setBankDeclarationAccepted] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -251,16 +253,13 @@ export const PaymentConfirmModal: React.FC<PaymentConfirmModalProps> = ({
 
           <div>
             <label className="block text-xs font-extrabold text-[#111315] mb-1">
-              Verificado por (administrador)
+              Verificado por (sesión administrativa activa · solo lectura)
             </label>
             <input
               type="text"
               value={verifiedBy}
-              onChange={(e) => {
-                setVerifiedBy(e.target.value);
-                setErrorMsg(null);
-              }}
-              className="w-full h-11 px-3 rounded-xl bg-[#F6F8FA] border border-black/15 text-sm font-bold text-[#111315] focus:outline-none focus:bg-white focus:border-[#00B5C2]"
+              readOnly
+              className="w-full h-11 px-3 rounded-xl bg-[#EDF1F4] border border-black/10 text-sm font-bold text-[#4B535C] cursor-not-allowed"
             />
           </div>
 
@@ -938,24 +937,33 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
               </div>
             </div>
 
-            {/* Vista previa integrada del PDF */}
+            {/* Vista previa aislada del PDF */}
             <div className="rounded-xl border border-black/10 overflow-hidden bg-[#F4F6F8]">
-              <iframe
-                src={latestUpload.pdfDataUrl}
-                title={`Vista previa de ${latestUpload.fileName}`}
-                className="w-full h-[320px] bg-white"
-              />
+              {latestUpload.pdfDataUrl ? (
+                <iframe
+                  src={latestUpload.pdfDataUrl}
+                  sandbox=""
+                  title={`Vista previa de ${latestUpload.fileName}`}
+                  className="w-full h-[320px] bg-white"
+                />
+              ) : (
+                <div className="p-5 text-center text-xs text-[#7C2D12] bg-[#FFF7ED]">
+                  Los bytes de este PDF superaron la cuota de almacenamiento local del navegador tras recargar la sesión. En producción los documentos se custodian en almacenamiento privado en servidor.
+                </div>
+              )}
               <div className="px-3 py-2 bg-[#F6F8FA] border-t border-black/[0.08] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#5B636B]">
                 <span>
-                  Si tu navegador bloquea la vista previa embebida de PDF, descárgalo directamente.
+                  Vista previa en contenedor aislado (sandbox). Si tu navegador bloquea el visor integrado, descárgalo directamente.
                 </span>
-                <button
-                  type="button"
-                  onClick={() => downloadRealReceiptPdf(latestUpload)}
-                  className="font-extrabold text-[#008C97] hover:underline cursor-pointer"
-                >
-                  Descargar {latestUpload.fileName}
-                </button>
+                {latestUpload.pdfDataUrl && (
+                  <button
+                    type="button"
+                    onClick={() => downloadRealReceiptPdf(latestUpload)}
+                    className="font-extrabold text-[#008C97] hover:underline cursor-pointer"
+                  >
+                    Descargar {latestUpload.fileName}
+                  </button>
+                )}
               </div>
             </div>
 

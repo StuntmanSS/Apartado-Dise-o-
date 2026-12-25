@@ -9,7 +9,10 @@ import {
 } from 'lucide-react';
 import { DemoUser, PublishDraft } from '../../types';
 import { evaluatePublishDraft } from '../../utils/publishScoring';
-import { validateAuctionPricing } from '../../utils/auctionPricing';
+import {
+  resolveDraftOrientativePrice,
+  validateAuctionPricing,
+} from '../../utils/auctionPricing';
 import {
   AdaptiveProgressBar,
   getStepsForCategory,
@@ -48,11 +51,13 @@ export const PublishWizardScreen: React.FC<PublishWizardScreenProps> = ({
   const totalSteps = steps.length;
   const currentStep = Math.min(Math.max(1, draft.currentStep), totalSteps);
   const scoring = evaluatePublishDraft(draft);
+  const orientativePrice = resolveDraftOrientativePrice(draft);
   const pricingValidation = validateAuctionPricing({
-    expectedPrice: draft.expectedPrice,
+    orientativePrice,
     reserveChoice: draft.reserveChoice,
     hasReservePrice: draft.hasReservePrice,
     reservePrice: draft.reservePrice,
+    reserveAboveOrientativeConfirmed: draft.reserveAboveOrientativeConfirmed,
     noReserveAccepted: draft.noReserveAccepted,
   });
   const reserveComplete = pricingValidation.valid;
@@ -242,13 +247,13 @@ export const PublishWizardScreen: React.FC<PublishWizardScreenProps> = ({
         )}
       </div>
 
-      {/* Aviso bloqueante si falta configurar correctamente precio deseado, reserva o aceptación sin reserva */}
+      {/* Aviso bloqueante si falta configurar correctamente la reserva o confirmar reserva superior al orientativo */}
       {showReserveBlock && (
         <div className="rounded-2xl bg-[#FFF3E8] border-2 border-[#FF6B00] px-4 py-3 flex items-start gap-2.5">
           <AlertCircle className="w-5 h-5 text-[#FF6B00] shrink-0 mt-0.5" />
           <p className="text-xs font-extrabold text-[#9A3412] leading-snug">
             {pricingValidation.errors[0]?.message ??
-              'Completa correctamente el importe deseado y la configuración de reserva antes de continuar a la revisión final.'}
+              'Completa correctamente la configuración de reserva privada antes de continuar a la revisión final.'}
           </p>
         </div>
       )}

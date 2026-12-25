@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   ArrowLeft,
   Bell,
-  CalendarClock,
   CheckCircle2,
   ClipboardCheck,
   Download,
@@ -26,7 +25,6 @@ import {
 } from 'lucide-react';
 import {
   AdjudicationCase,
-  AuctionClosureReason,
   BankReceiptUpload,
   ParticipantRole,
   SimulatedEmail,
@@ -37,18 +35,19 @@ import {
   computeAccountingFolderChecklist,
   confirmParticipantPayment,
   ConfirmPaymentInput,
-  createAdjudicationCaseFromAuction,
-  formatDateOnlyEs,
   formatDateTimeEs,
   formatEur,
   formatFileSize,
   getParticipantVisualSignal,
+  ingestAuctionClosureEvent,
+  isPaymentDeadlineExpired,
   markNotificationRead,
   registerRefundAndRectification,
   RegisterRefundInput,
   releaseContactsAndVehicleSheet,
   retryFailedContactEmail,
   sendPaymentRequestEmails,
+  verifyFinalPriceIntegrity,
 } from '../utils/adjudicationEngine';
 import {
   buildSeat131AuctionClosureInput,
@@ -68,11 +67,16 @@ import {
   EconomicDocumentationSection,
   RefundsAndRectificationsSection,
 } from '../components/adjudication/AdjudicationSubsections';
+import { PostReleaseProcedurePanel } from '../components/adjudication/PostReleaseProcedurePanel';
 
 interface AdminAdjudicationScreenProps {
+  dossiers: AdjudicationCase[];
   dossier: AdjudicationCase;
   adminName: string;
   adminPendingReviewCount: number;
+  storageQuotaWarning?: string | null;
+  onSelectDossier: (caseId: string) => void;
+  onAddDossier: (next: AdjudicationCase) => void;
   onUpdateDossier: (next: AdjudicationCase) => void;
   onResetSimulation: () => void;
   onOpenReceiptPortal: (token: string) => void;
@@ -99,9 +103,13 @@ const STATUS_LABELS: Record<AdjudicationCase['status'], string> = {
 export const AdminAdjudicationScreen: React.FC<
   AdminAdjudicationScreenProps
 > = ({
+  dossiers,
   dossier,
   adminName,
   adminPendingReviewCount,
+  storageQuotaWarning = null,
+  onSelectDossier,
+  onAddDossier,
   onUpdateDossier,
   onResetSimulation,
   onOpenReceiptPortal,
@@ -128,6 +136,8 @@ export const AdminAdjudicationScreen: React.FC<
   } | null>(null);
 
   const bothPaid = canReleaseContacts(dossier);
+  const paymentDeadlineExpired = isPaymentDeadlineExpired(dossier);
+  const finalPriceValid = verifyFinalPriceIntegrity(dossier);
   const buyerSignal = getParticipantVisualSignal(dossier.buyer);
   const sellerSignal = getParticipantVisualSignal(dossier.seller);
   const unreadNotificationsCount = dossier.adminNotifications.filter(
@@ -260,7 +270,8 @@ export const AdminAdjudicationScreen: React.FC<
     return null;
   };
 
-  const handleLogArchiveAction = (actionLabel: string) => {
+  const handleLogArchiveAction = (actionLabel: string, docTitle?: string) => {
+    const fullLabel = docTitle ? `${actionLabel}: ${docTitle}` : actionLabel;
     const next: AdjudicationCase = {
       ...dossier,
       auditLog: [
@@ -269,7 +280,7 @@ export const AdminAdjudicationScreen: React.FC<
           timestamp: new Date().toISOString(),
           actor: adminName,
           category: 'archivo_contable',
-          title: actionLabel,
+          title: fullLabel,
           detail: `Acción documental sobre el expediente ${dossier.id} (${folderSummary.completedRequiredCount}/${folderSummary.totalRequiredCount} documentos obligatorios completos).`,
         },
         ...dossier.auditLog,
@@ -278,22 +289,132 @@ export const AdminAdjudicationScreen: React.FC<
     onUpdateDossier(next);
   };
 
-  const handleTestCreationRule = (state: AuctionClosureReason) => {
+  type ClosureTestScenario =
+    | 'awarded_no_reserve'
+    | 'awarded_reserve_met'
+    | 'duplicate_auction'
+    | 'still_open'
+    | 'no_winner'
+    | 'cancelled'
+    | 'reserve_not_met';
+
+  const handleTestCreationRule = (scenario: ClosureTestScenario) => {
     const base = buildSeat131AuctionClosureInput();
-    const res = createAdjudicationCaseFromAuction({
-      ...base,
-      state,
-      buyer: state === 'no_winner' ? null : base.buyer,
-    });
+    const nowIso = new Date().toISOString();
+    const uniqueSuffix = String(dossiers.length + 126).padStart(5, '0');
+    const isDuplicate = scenario === 'duplicate_auction';
+    const auctionId = isDuplicate ? dossier.auctionId : `SUB-2026-${uniqueSuffix}`;
+    const caseId = isDuplicate ? dossier.id : `SB-2026-${uniqueSuffix}`;
+
+    const hasReserve =
+      scenario === 'awarded_reserve_met' || scenario === 'reserve_not_met';
+    const highestBid =
+      scenario === 'no_winner'
+        ? null
+        : scenario === 'reserve_not_met'
+          ? 2400
+          : scenario === 'awarded_reserve_met'
+            ? 4200
+            : 3250;
+
+    const res = ingestAuctionClosureEvent(
+      dossiers,
+      {
+        auctionId,
+        vehicleId: isDuplicate
+          ? dossier.vehicleId
+          : `VEH-TEST-${uniqueSuffix}`,
+        sellerId: isDuplicate ? dossier.sellerId : `USR-SELL-${uniqueSuffix}`,
+        caseId,
+        auctionState:
+          scenario === 'still_open'
+            ? 'open'
+            : scenario === 'cancelled'
+              ? 'cancelled'
+              : 'closed',
+        closedAt: nowIso,
+        dossier: {
+          orientativePrice: 5000,
+          orientativePriceSource: 'shitbid_auto',
+          startingPrice: 1000,
+          reserveChoice: hasReserve ? 'with_reserve' : 'without_reserve',
+          hasReservePrice: hasReserve,
+          reservePrice: hasReserve ? 3500 : null,
+          reserveAboveOrientativeConfirmed: false,
+          reserveAboveOrientativeConfirmedAt: null,
+          noReserveAccepted: !hasReserve,
+          noReserveAcceptedAt: !hasReserve ? nowIso : null,
+          finalPrice: null,
+          sellerEmail:
+            scenario === 'awarded_reserve_met'
+              ? 'raul.dominguez@demo-shitbid.es'
+              : base.seller.email,
+          category: 'classic',
+          isAuctionActive: scenario === 'still_open',
+          lockedAt: nowIso,
+        },
+        highestBid,
+        winningBidder:
+          scenario === 'no_winner'
+            ? null
+            : {
+                buyerId: isDuplicate
+                  ? dossier.buyerId
+                  : `USR-BUY-${uniqueSuffix}`,
+                fullName:
+                  scenario === 'awarded_reserve_met'
+                    ? 'Elena Navarro Soler'
+                    : 'Marcos Vidal Ríos',
+                email:
+                  scenario === 'awarded_reserve_met'
+                    ? 'elena.navarro@demo-shitbid.es'
+                    : 'marcos.vidal@demo-shitbid.es',
+                phone: '+34 622 418 905',
+              },
+        seller: {
+          sellerId: isDuplicate ? dossier.sellerId : `USR-SELL-${uniqueSuffix}`,
+          fullName:
+            scenario === 'awarded_reserve_met'
+              ? 'Raúl Domínguez Gil'
+              : base.seller.fullName,
+          email:
+            scenario === 'awarded_reserve_met'
+              ? 'raul.dominguez@demo-shitbid.es'
+              : base.seller.email,
+          phone: base.seller.phone,
+        },
+        vehicle:
+          scenario === 'awarded_reserve_met'
+            ? {
+                ...base.vehicle,
+                title: '1988 BMW 320i E30 Berlina',
+                make: 'BMW',
+                model: '320i',
+                version: 'E30 6 cilindros',
+                year: 1988,
+                plate: `M-${uniqueSuffix.slice(-4)}-JW`,
+                vin: `WBAAD51000${uniqueSuffix}`,
+              }
+            : base.vehicle,
+      },
+      nowIso
+    );
+
     if (res.created) {
+      onAddDossier(res.dossier);
       setCreationTestResult({
         ok: true,
-        message: `Adjudicación válida aceptada: expediente ${res.dossier.id} generado automáticamente con ambos indicadores en ROJO.`,
+        message: `Cierre evaluado vía evaluateAuctionClosureForAdjudication: creado expediente ${res.dossier.id} para subasta ${res.dossier.auctionId} (${res.dossier.reserveOutcome === 'reserve_met' ? 'reserva alcanzada' : 'sin reserva'}) por ${formatEur(res.dossier.finalPrice)} con plazo 48h y comisiones 50 € + 50 € en ROJO.`,
+      });
+    } else if (res.idempotentDuplicate) {
+      setCreationTestResult({
+        ok: false,
+        message: res.reason,
       });
     } else {
       setCreationTestResult({
         ok: false,
-        message: res.reason,
+        message: `Bloqueado por PRECIOS/Adjudicación: ${res.reason}`,
       });
     }
   };
@@ -517,7 +638,7 @@ export const AdminAdjudicationScreen: React.FC<
                     className="font-extrabold text-[#007B85] hover:underline inline-flex items-center gap-1 cursor-pointer"
                   >
                     <ExternalLink className="w-3 h-3" />
-                    Abrir enlace seguro ({isBuyer ? 'Carlos' : 'Antonio'})
+                    Abrir enlace seguro ({p.fullName.split(' ')[0]})
                   </button>
                 )}
               </div>
@@ -677,35 +798,116 @@ export const AdminAdjudicationScreen: React.FC<
         </div>
       </div>
 
-      {/* Probador interactivo de reglas de creación automática (Sección 2) */}
+      {/* Selector de expedientes múltiples (1 subasta = 1 expediente) */}
+      <div className="bg-white rounded-2xl border border-black/[0.08] p-3.5 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="font-extrabold text-[#111315]">
+            Expedientes de adjudicación ({dossiers.length})
+          </span>
+          <span className="text-[11px] font-semibold text-[#5B636B]">
+            Idempotencia activa: máximo 1 expediente por subasta
+          </span>
+        </div>
+        <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+          {dossiers.map((item) => {
+            const active = item.id === dossier.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onSelectDossier(item.id)}
+                className={`px-3 py-2 rounded-xl border text-left transition-colors shrink-0 cursor-pointer ${
+                  active
+                    ? 'bg-[#0B0C0E] text-white border-[#00B5C2]'
+                    : 'bg-[#F8FAFC] hover:bg-[#EDF1F4] text-[#111315] border-black/10'
+                }`}
+              >
+                <span
+                  className={`block font-mono text-[11px] font-black ${
+                    active ? 'text-[#00C2D1]' : 'text-[#007B85]'
+                  }`}
+                >
+                  {item.id} · {item.auctionId}
+                </span>
+                <span className="block text-xs font-extrabold truncate max-w-[210px]">
+                  {item.vehicle.title} ({formatEur(item.finalPrice)})
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Aviso explícito si se excedió cuota localStorage con PDFs pesados */}
+      {storageQuotaWarning && (
+        <div
+          role="alert"
+          className="rounded-2xl bg-[#FFF7ED] border border-[#F97316]/45 px-4 py-3 text-xs font-bold text-[#9A3412] flex items-start gap-2.5"
+        >
+          <AlertTriangle className="w-4 h-4 text-[#EA580C] shrink-0 mt-0.5" />
+          <span>{storageQuotaWarning}</span>
+        </div>
+      )}
+
+      {/* Probador interactivo conectado con evaluateAuctionClosureForAdjudication (PRECIOS -> ADJUDICACIÓN) */}
       {showCreationTester && (
         <div className="bg-white rounded-2xl border border-black/[0.08] p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-extrabold text-[#111315]">
-                Verificación de creación automática de expediente
+                Integración PRECIOS → GESTIÓN DE ADJUDICACIÓN (evaluateAuctionClosureForAdjudication)
               </h2>
               <p className="text-xs text-[#5B636B]">
-                El expediente solo se genera cuando la subasta termina con adjudicación válida. Prueba los 5 escenarios:
+                Todos los cierres pasan por el motor oficial de PRECIOS e idempotencia (1 subasta = 1 expediente):
               </p>
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
             {(
               [
-                { state: 'closed_awarded', label: 'Subasta cerrada con adjudicación válida' },
-                { state: 'still_open', label: 'Subasta todavía abierta' },
-                { state: 'no_winner', label: 'Sin adjudicatario' },
-                { state: 'cancelled', label: 'Subasta cancelada' },
-                { state: 'reserve_not_met', label: 'Termina sin adjudicación (reserva no alcanzada)' },
+                {
+                  scenario: 'awarded_no_reserve',
+                  label: 'Crear expediente: sin reserva con ganador',
+                  primary: true,
+                },
+                {
+                  scenario: 'awarded_reserve_met',
+                  label: 'Crear expediente: reserva alcanzada',
+                  primary: true,
+                },
+                {
+                  scenario: 'duplicate_auction',
+                  label: `Probar idempotencia (${dossier.auctionId} duplicada)`,
+                  primary: false,
+                },
+                {
+                  scenario: 'still_open',
+                  label: 'Subasta abierta (bloquear)',
+                  primary: false,
+                },
+                {
+                  scenario: 'no_winner',
+                  label: 'Sin ganador (bloquear)',
+                  primary: false,
+                },
+                {
+                  scenario: 'cancelled',
+                  label: 'Subasta cancelada (bloquear)',
+                  primary: false,
+                },
+                {
+                  scenario: 'reserve_not_met',
+                  label: 'Reserva no alcanzada (bloquear)',
+                  primary: false,
+                },
               ] as const
             ).map((btn) => (
               <button
-                key={btn.state}
+                key={btn.scenario}
                 type="button"
-                onClick={() => handleTestCreationRule(btn.state)}
+                onClick={() => handleTestCreationRule(btn.scenario)}
                 className={`h-9 px-3 rounded-xl text-xs font-bold cursor-pointer border transition-colors ${
-                  btn.state === 'closed_awarded'
+                  btn.primary
                     ? 'bg-[#00B5C2] hover:bg-[#009AA6] text-white border-[#00B5C2]'
                     : 'bg-[#F6F8FA] hover:bg-[#EDF1F4] text-[#111315] border-black/10'
                 }`}
@@ -928,7 +1130,7 @@ export const AdminAdjudicationScreen: React.FC<
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <p className="text-xs font-mono font-extrabold text-[#00C2D1]">
-                  EXPEDIENTE {dossier.id} · SUBASTA {dossier.auctionId}
+                  EXPEDIENTE {dossier.id} · SUBASTA {dossier.auctionId} · VEHÍCULO {dossier.vehicleId}
                 </p>
                 <h2 className="text-xl sm:text-2xl font-black tracking-tight mt-0.5">
                   {dossier.vehicle.title}
@@ -941,13 +1143,23 @@ export const AdminAdjudicationScreen: React.FC<
                   · Bastidor{' '}
                   <strong className="font-mono text-white">
                     {dossier.vehicle.vin}
+                  </strong>{' '}
+                  · Resultado reserva:{' '}
+                  <strong className="text-white">
+                    {dossier.reserveOutcome === 'reserve_met'
+                      ? 'Reserva alcanzada'
+                      : 'Sin reserva'}
                   </strong>
+                </p>
+                <p className="text-[11px] font-mono text-white/55 mt-0.5">
+                  Comprador ID: {dossier.buyerId} · Vendedor ID: {dossier.sellerId}
                 </p>
               </div>
 
               <div className="sm:text-right">
                 <span className="block text-[11px] font-bold text-white/65">
-                  Precio final adjudicado
+                  Precio final adjudicado{' '}
+                  {finalPriceValid ? '(bloqueado)' : '(integridad alterada)'}
                 </span>
                 <span className="text-2xl sm:text-3xl font-black text-[#00C2D1] tabular-nums">
                   {formatEur(dossier.finalPrice)}
@@ -961,6 +1173,11 @@ export const AdminAdjudicationScreen: React.FC<
                 <span className="font-extrabold tabular-nums">
                   {formatDateTimeEs(dossier.awardedAt)}
                 </span>
+                {paymentDeadlineExpired && (
+                  <span className="block text-[11px] font-black text-[#FCA5A5] mt-0.5">
+                    Plazo 48h vencido con pagos pendientes
+                  </span>
+                )}
               </div>
               <div>
                 <span className="block text-white/60">Comisiones totales</span>
@@ -1118,7 +1335,7 @@ export const AdminAdjudicationScreen: React.FC<
             )}
           </div>
 
-          {bothPaid && (
+          {bothPaid && !dossier.contactRelease && (
             <button
               type="button"
               onClick={() => setShowReleaseConfirm(true)}
@@ -1127,6 +1344,18 @@ export const AdminAdjudicationScreen: React.FC<
               <Send className="w-4 h-4" strokeWidth={2.5} />
               ENVIAR CONTACTOS Y FICHA DEL VEHÍCULO
             </button>
+          )}
+          {dossier.contactRelease?.overallResult === 'completed' && (
+            <span className="h-11 px-4 rounded-xl bg-[#16A34A]/20 border border-[#4ADE80]/40 text-[#4ADE80] text-xs font-black inline-flex items-center gap-2 whitespace-nowrap">
+              <CheckCircle2 className="w-4 h-4" />
+              Contactos liberados (repetición bloqueada)
+            </span>
+          )}
+          {dossier.contactRelease?.overallResult === 'partial_failure' && (
+            <span className="h-11 px-4 rounded-xl bg-[#F97316]/20 border border-[#FB923C]/40 text-[#FDBA74] text-xs font-black inline-flex items-center gap-2 whitespace-nowrap">
+              <AlertTriangle className="w-4 h-4" />
+              Envío parcial: usa reintento individual abajo
+            </span>
           )}
         </div>
 
@@ -1214,40 +1443,14 @@ export const AdminAdjudicationScreen: React.FC<
         )}
       </div>
 
-      {/* PASO 8 — EXPEDIENTE PREPARADO PARA EL PLAZO DE 30 DÍAS NATURALES */}
+      {/* PASO 8 — PROCEDIMIENTO COMPLETO DE 30 DÍAS NATURALES */}
       {dossier.postReleaseProcedure && (
-        <div className="rounded-2xl bg-[#E6F8F9] border-2 border-[#00B5C2] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <div className="w-11 h-11 rounded-xl bg-[#00B5C2] text-white flex items-center justify-center shrink-0">
-              <CalendarClock className="w-6 h-6" />
-            </div>
-            <div className="space-y-1">
-              <p className="text-xs font-black text-[#007B85]">
-                Paso 8 · Siguiente procedimiento activado
-              </p>
-              <h3 className="text-sm sm:text-base font-black text-[#0B0C0E]">
-                Plazo de 30 días naturales para completar la compraventa y confirmar la operación
-              </h3>
-              <p className="text-xs text-[#24323A] leading-relaxed">
-                {dossier.postReleaseProcedure.notes} Fecha límite estimada:{' '}
-                <strong className="tabular-nums">
-                  {formatDateOnlyEs(dossier.postReleaseProcedure.deadlineAt)}
-                </strong>
-                .
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              setActiveSubTab('archive');
-            }}
-            className="h-10 px-4 rounded-xl bg-[#0B0C0E] hover:bg-[#23272B] text-white text-xs font-extrabold whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            Revisar archivo contable
-          </button>
-        </div>
+        <PostReleaseProcedurePanel
+          dossier={dossier}
+          adminName={adminName}
+          onUpdateDossier={onUpdateDossier}
+          onOpenArchive={() => setActiveSubTab('archive')}
+        />
       )}
 
       {/* NAVEGACIÓN DE SECCIONES ECONÓMICAS, ARCHIVO, REEMBOLSOS, CONCILIACIÓN E HISTORIAL */}
@@ -1312,6 +1515,7 @@ export const AdminAdjudicationScreen: React.FC<
           <EconomicDocumentationSection
             dossier={dossier}
             onOpenDoc={(doc) => setPreviewDoc(doc)}
+            onLogArchiveAction={handleLogArchiveAction}
           />
         )}
 
@@ -1320,6 +1524,7 @@ export const AdminAdjudicationScreen: React.FC<
             dossier={dossier}
             folderSummary={folderSummary}
             onOpenDoc={(doc) => setPreviewDoc(doc)}
+            onLogArchiveAction={handleLogArchiveAction}
           />
         )}
 

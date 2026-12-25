@@ -361,11 +361,19 @@ export const VehicleDetailScreen: React.FC<VehicleDetailScreenProps> = ({
           <div className="mt-4 grid grid-cols-2 gap-3 items-stretch">
             <div className="rounded-[16px] bg-[#F5F7F9] px-4 py-3 flex flex-col justify-center">
               <span className="text-[11px] font-bold text-[#4B535C] tracking-tight">
-                Puja actual
+                {vehicle.auctionStatus === 'upcoming'
+                  ? 'Precio de salida'
+                  : 'Puja actual'}
               </span>
               <span className="mt-1 text-2xl sm:text-3xl font-extrabold text-[#00A8B5] tabular-nums leading-none">
                 {formatEuro(vehicle.currentBid)}
               </span>
+              {typeof vehicle.startingPrice === 'number' &&
+                vehicle.auctionStatus !== 'upcoming' && (
+                  <span className="mt-1 text-[11px] font-semibold text-[#5B636B] tabular-nums">
+                    Salida: {formatEuro(vehicle.startingPrice)}
+                  </span>
+                )}
             </div>
 
             <div className="rounded-[16px] bg-[#D7F5F7] px-3.5 py-3 flex flex-col items-center justify-center">
@@ -384,6 +392,32 @@ export const VehicleDetailScreen: React.FC<VehicleDetailScreenProps> = ({
               </span>
             </div>
           </div>
+
+          {(typeof vehicle.startingPrice === 'number' ||
+            typeof vehicle.orientativePrice === 'number') && (
+            <div className="mt-2.5 rounded-[14px] bg-[#F8FAFB] border border-black/[0.06] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              {typeof vehicle.startingPrice === 'number' && (
+                <div>
+                  <span className="block text-[10px] font-bold text-[#5B636B] uppercase">
+                    Precio de salida (20 %)
+                  </span>
+                  <span className="font-extrabold text-[#111315] tabular-nums">
+                    {formatEuro(vehicle.startingPrice)}
+                  </span>
+                </div>
+              )}
+              {typeof vehicle.orientativePrice === 'number' && (
+                <div className="text-right">
+                  <span className="block text-[10px] font-bold text-[#5B636B] uppercase">
+                    Orientativo SHITBID (ref.)
+                  </span>
+                  <span className="font-extrabold text-[#111315] tabular-nums">
+                    {formatEuro(vehicle.orientativePrice)}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
 
           <button
             type="button"
@@ -702,7 +736,7 @@ export const VehicleDetailScreen: React.FC<VehicleDetailScreenProps> = ({
         <div className="rounded-[14px] bg-[#F5F7F9] px-3.5 py-3 flex flex-col justify-center">
           <span className="text-[11px] font-bold text-[#5B636B]">
             {vehicle.auctionStatus === 'upcoming'
-              ? 'Puja de salida'
+              ? 'Precio de salida'
               : 'Puja actual'}
           </span>
           <span className="mt-1 text-2xl font-extrabold text-[#00A8B5] tabular-nums leading-none">
@@ -756,6 +790,33 @@ export const VehicleDetailScreen: React.FC<VehicleDetailScreenProps> = ({
           </span>
         </div>
       </div>
+
+      {/* Referencia pública de precio de salida (20 %) y estimación orientativa SHITBID (sin datos de reserva) */}
+      {(typeof vehicle.startingPrice === 'number' ||
+        typeof vehicle.orientativePrice === 'number') && (
+        <div className="rounded-[12px] bg-[#F8FAFB] border border-black/[0.06] px-3 py-2 flex items-center justify-between gap-2 text-[11px]">
+          {typeof vehicle.startingPrice === 'number' && (
+            <div>
+              <span className="block text-[10px] font-bold text-[#5B636B]">
+                Precio de salida (20 %)
+              </span>
+              <span className="font-extrabold text-[#111315] tabular-nums">
+                {formatEuro(vehicle.startingPrice)}
+              </span>
+            </div>
+          )}
+          {typeof vehicle.orientativePrice === 'number' && (
+            <div className="text-right">
+              <span className="block text-[10px] font-bold text-[#5B636B]">
+                Orientativo SHITBID
+              </span>
+              <span className="font-extrabold text-[#111315] tabular-nums">
+                {formatEuro(vehicle.orientativePrice)}
+              </span>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* CTA principal + favorito */}
       <div className="space-y-2">

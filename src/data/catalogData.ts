@@ -332,13 +332,18 @@ export function createEmptyPublishDraft(
     descriptionBuyerCircumstances: '',
     descriptionAdditionalNotes: '',
 
-    expectedPrice: '',
+    orientativePrice: null,
+    orientativePriceSource: 'shitbid_auto',
     calculatedStartingPrice: null,
     reserveChoice: '',
     hasReservePrice: false,
     reservePrice: '',
+    reserveAboveOrientativeConfirmed: false,
+    reserveAboveOrientativeConfirmedAt: null,
     noReserveAccepted: false,
     noReserveAcceptedAt: null,
+    finalPrice: null,
+    expectedPrice: '',
 
     projectPhotos: [],
     projectState: {
@@ -450,19 +455,25 @@ export function createSeedAdminSubmission(): AdminSubmission {
   sampleDraft.classicOriginality = 'Mayormente original, repintado hace unos 10 años.';
   sampleDraft.descriptionGeneral =
     'SEAT 131 Supermirafiori 1600 TC guardado en garaje privado. Arranca y circula, lleva ITV caducada por falta de uso.';
-  sampleDraft.expectedPrice = '5000';
+  sampleDraft.orientativePrice = 5000;
+  sampleDraft.orientativePriceSource = 'shitbid_admin';
   sampleDraft.calculatedStartingPrice = 1000;
   sampleDraft.reserveChoice = 'with_reserve';
   sampleDraft.hasReservePrice = true;
-  sampleDraft.reservePrice = '3500';
+  sampleDraft.reservePrice = '3000';
+  sampleDraft.reserveAboveOrientativeConfirmed = false;
+  sampleDraft.reserveAboveOrientativeConfirmedAt = null;
   sampleDraft.noReserveAccepted = false;
   sampleDraft.noReserveAcceptedAt = null;
+  sampleDraft.finalPrice = null;
+  sampleDraft.expectedPrice = '';
   sampleDraft.veracityAccepted = true;
   sampleDraft.veracityAcceptedAt = '2026-12-21T10:15:00.000Z';
 
   const seedPricing = buildPrivatePricingDossier({
     draft: sampleDraft,
     sellerEmail: 'usuario.demo@shitbid.es',
+    orientativePriceOverride: 5000,
     nowIso: '2026-12-21T10:15:00.000Z',
   });
 

@@ -18,7 +18,8 @@ import {
   buildPrivatePricingDossier,
   calculateStartingPrice,
   lockPricingDossierOnActivation,
-  parsePositiveEuroAmount,
+  normalizeLegacyPricingDossier,
+  resolveDraftOrientativePrice,
   sanitizeVehicleForPublicView,
 } from './utils/auctionPricing';
 import {
@@ -53,15 +54,28 @@ import { PublishWizardScreen } from './screens/publish/PublishWizardScreen';
 import { PublishSubmittedScreen } from './screens/publish/PublishSubmittedScreen';
 import { AdminReviewScreen } from './screens/AdminReviewScreen';
 import { AdminAdjudicationScreen } from './screens/AdminAdjudicationScreen';
-import { ReceiptUploadPortalScreen } from './screens/ReceiptUploadPortalScreen';
+import {
+  ReceiptPortalUploadPayload,
+  ReceiptPortalValidationState,
+  ReceiptUploadPortalScreen,
+} from './screens/ReceiptUploadPortalScreen';
 import { AdjudicationCase } from './types/adjudication';
 import { createInitialSeat131AdjudicationCase } from './data/adjudicationSeed';
+import {
+  buildReceiptPortalScopedContext,
+  DEFAULT_MAX_RECEIPT_PDF_BYTES,
+  migrateLegacyAdjudicationCase,
+  receiveParticipantPdfReceipt,
+  verifyFinalPriceIntegrity,
+} from './utils/adjudicationEngine';
 
 const STORAGE_USER_KEY = 'shitbid_proto_user_v1';
 const STORAGE_FAVORITES_KEY = 'shitbid_proto_favorites_v1';
 const STORAGE_DRAFT_KEY = 'shitbid_proto_draft_v1';
 const STORAGE_SUBMISSIONS_KEY = 'shitbid_proto_submissions_v1';
-const STORAGE_ADJUDICATION_KEY = 'shitbid_proto_adjudication_v2';
+const STORAGE_ADJUDICATION_LEGACY_KEY = 'shitbid_proto_adjudication_v2';
+const STORAGE_ADJUDICATIONS_KEY = 'shitbid_proto_adjudications_v3';
+const STORAGE_ADMIN_SESSION_KEY = 'shitbid_proto_admin_session_v1';
 
 const DEFAULT_DEMO_USER: DemoUser = {
   email: 'usuario.demo@shitbid.es',
@@ -132,11 +146,11 @@ function loadStoredDraft(): PublishDraft | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as PublishDraft;
     if (parsed && typeof parsed.id === 'string') {
-      const parsedExpected = parsePositiveEuroAmount(parsed.expectedPrice);
+      const orientativePrice = resolveDraftOrientativePrice(parsed);
       return {
         ...parsed,
-        calculatedStartingPrice:
-          parsedExpected !== null ? calculateStartingPrice(parsedExpected) : null,
+        orientativePrice,
+        calculatedStartingPrice: calculateStartingPrice(orientativePrice),
       };
     }
     return null;
@@ -151,7 +165,24 @@ function loadStoredSubmissions(): AdminSubmission[] {
     if (!raw) return [createSeedAdminSubmission()];
     const parsed = JSON.parse(raw) as AdminSubmission[];
     if (Array.isArray(parsed) && parsed.length > 0) {
-      return parsed;
+      return parsed.map((sub) => {
+        const normalizedDossier = sub.pricingDossier
+          ? normalizeLegacyPricingDossier(sub.pricingDossier)
+          : undefined;
+        const orientativePrice =
+          normalizedDossier?.orientativePrice ?? resolveDraftOrientativePrice(sub.draft);
+        return {
+          ...sub,
+          pricingDossier: normalizedDossier,
+          draft: {
+            ...sub.draft,
+            orientativePrice,
+            calculatedStartingPrice:
+              normalizedDossier?.startingPrice ??
+              calculateStartingPrice(orientativePrice),
+          },
+        };
+      });
     }
     return [createSeedAdminSubmission()];
   } catch {
@@ -172,30 +203,80 @@ function hasSubstantialDraftData(draft: PublishDraft | null): boolean {
   );
 }
 
-function loadStoredAdjudicationCase(): AdjudicationCase {
+function loadStoredAdminSession(): boolean {
   try {
-    const raw = window.localStorage.getItem(STORAGE_ADJUDICATION_KEY);
-    if (!raw) return createInitialSeat131AdjudicationCase();
-    const parsed = JSON.parse(raw) as AdjudicationCase;
-    if (
-      parsed &&
-      typeof parsed.id === 'string' &&
-      parsed.buyer?.uploadToken?.token &&
-      parsed.seller?.uploadToken?.token &&
-      Array.isArray(parsed.buyer?.receiptUploads) &&
-      Array.isArray(parsed.seller?.receiptUploads) &&
-      Array.isArray(parsed.adminNotifications)
-    ) {
-      return parsed;
-    }
-    return createInitialSeat131AdjudicationCase();
+    return window.localStorage.getItem(STORAGE_ADMIN_SESSION_KEY) === 'true';
   } catch {
-    return createInitialSeat131AdjudicationCase();
+    return false;
   }
+}
+
+/**
+ * Carga múltiples expedientes con migración controlada v2 -> v3 sin eliminar datos históricos.
+ */
+function loadStoredAdjudicationCases(): AdjudicationCase[] {
+  try {
+    const rawV3 = window.localStorage.getItem(STORAGE_ADJUDICATIONS_KEY);
+    if (rawV3) {
+      const parsed = JSON.parse(rawV3);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const migrated = parsed
+          .map((item) => migrateLegacyAdjudicationCase(item))
+          .filter((item): item is AdjudicationCase => item !== null);
+        if (migrated.length > 0) {
+          return migrated;
+        }
+      }
+    }
+
+    // Migración controlada desde la clave histórica v2 (un solo expediente)
+    const rawLegacy = window.localStorage.getItem(
+      STORAGE_ADJUDICATION_LEGACY_KEY
+    );
+    if (rawLegacy) {
+      const parsedLegacy = JSON.parse(rawLegacy);
+      const migratedLegacy = migrateLegacyAdjudicationCase(parsedLegacy);
+      if (migratedLegacy) {
+        return [migratedLegacy];
+      }
+    }
+
+    return [createInitialSeat131AdjudicationCase()];
+  } catch {
+    return [createInitialSeat131AdjudicationCase()];
+  }
+}
+
+function stripLargePdfBytesForQuotaFallback(
+  cases: AdjudicationCase[]
+): AdjudicationCase[] {
+  const MAX_PERSIST_DATA_URL_LEN = 250_000;
+  return cases.map((c) => ({
+    ...c,
+    buyer: {
+      ...c.buyer,
+      receiptUploads: c.buyer.receiptUploads.map((u) =>
+        u.pdfDataUrl.length > MAX_PERSIST_DATA_URL_LEN
+          ? { ...u, pdfDataUrl: '', sessionOnlyBytes: true }
+          : u
+      ),
+    },
+    seller: {
+      ...c.seller,
+      receiptUploads: c.seller.receiptUploads.map((u) =>
+        u.pdfDataUrl.length > MAX_PERSIST_DATA_URL_LEN
+          ? { ...u, pdfDataUrl: '', sessionOnlyBytes: true }
+          : u
+      ),
+    },
+  }));
 }
 
 export default function App() {
   const [user, setUser] = useState<DemoUser | null>(() => loadStoredUser());
+  const [isAdminSession, setIsAdminSession] = useState<boolean>(() =>
+    loadStoredAdminSession()
+  );
   const [favoriteIds, setFavoriteIds] = useState<string[]>(() =>
     loadStoredFavorites()
   );
@@ -205,8 +286,14 @@ export default function App() {
   const [submissions, setSubmissions] = useState<AdminSubmission[]>(() =>
     loadStoredSubmissions()
   );
-  const [adjudicationCase, setAdjudicationCase] = useState<AdjudicationCase>(
-    () => loadStoredAdjudicationCase()
+  const [adjudicationCases, setAdjudicationCases] = useState<
+    AdjudicationCase[]
+  >(() => loadStoredAdjudicationCases());
+  const [activeAdjudicationId, setActiveAdjudicationId] = useState<string>(
+    () => loadStoredAdjudicationCases()[0]?.id ?? 'SB-2026-00125'
+  );
+  const [storageQuotaWarning, setStorageQuotaWarning] = useState<string | null>(
+    null
   );
   const [activeReceiptToken, setActiveReceiptToken] = useState<string | null>(
     null
@@ -346,17 +433,158 @@ export default function App() {
     }
   }, [submissions]);
 
-  // Persistencia local simulada para gestión de adjudicación
+  // Persistencia local simulada para sesión admin demo
   useEffect(() => {
     try {
       window.localStorage.setItem(
-        STORAGE_ADJUDICATION_KEY,
-        JSON.stringify(adjudicationCase)
+        STORAGE_ADMIN_SESSION_KEY,
+        isAdminSession ? 'true' : 'false'
       );
     } catch {
-      // Ignorar límite de cuota
+      // Ignorar si localStorage no está disponible
     }
-  }, [adjudicationCase]);
+  }, [isAdminSession]);
+
+  // Persistencia local multi-expediente con protección ante cuota excedida por PDFs pesados
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        STORAGE_ADJUDICATIONS_KEY,
+        JSON.stringify(adjudicationCases)
+      );
+      setStorageQuotaWarning(null);
+    } catch {
+      try {
+        const lightCopy = stripLargePdfBytesForQuotaFallback(adjudicationCases);
+        window.localStorage.setItem(
+          STORAGE_ADJUDICATIONS_KEY,
+          JSON.stringify(lightCopy)
+        );
+        setStorageQuotaWarning(
+          'Aviso de almacenamiento local: los PDFs grandes se mantienen en la memoria de esta sesión porque se alcanzó la cuota de localStorage del navegador (~5 MB). Los metadatos y el historial siguen guardados; en producción los archivos se almacenan en servidor privado.'
+        );
+      } catch {
+        setStorageQuotaWarning(
+          'Aviso de almacenamiento local: no se pudo guardar el estado en localStorage por límite de cuota del navegador. Los cambios permanecen activos en memoria durante esta sesión.'
+        );
+      }
+    }
+  }, [adjudicationCases]);
+
+  const activeAdjudicationCase = useMemo(
+    () =>
+      adjudicationCases.find((c) => c.id === activeAdjudicationId) ??
+      adjudicationCases[0] ??
+      createInitialSeat131AdjudicationCase(),
+    [adjudicationCases, activeAdjudicationId]
+  );
+
+  const handleUpdateAdjudicationCase = (next: AdjudicationCase) => {
+    setAdjudicationCases((prev) =>
+      prev.map((item) => {
+        if (item.id !== next.id) return item;
+        // Garantía de inmutabilidad de finalPrice tras cierre de subasta
+        if (
+          item.finalPrice !== next.finalPrice ||
+          !verifyFinalPriceIntegrity(next)
+        ) {
+          return item;
+        }
+        return next;
+      })
+    );
+  };
+
+  const handleAddAdjudicationCase = (next: AdjudicationCase) => {
+    setAdjudicationCases((prev) => {
+      if (
+        prev.some(
+          (c) =>
+            c.auctionId.trim().toLowerCase() ===
+            next.auctionId.trim().toLowerCase()
+        )
+      ) {
+        return prev;
+      }
+      return [next, ...prev];
+    });
+    setActiveAdjudicationId(next.id);
+  };
+
+  const receiptPortalResolution = useMemo((): {
+    dossierId: string | null;
+    portalState: ReceiptPortalValidationState;
+  } => {
+    const token = (activeReceiptToken ?? '').trim();
+    if (!token) {
+      return {
+        dossierId: null,
+        portalState: {
+          valid: false,
+          code: 'TOKEN_INVALID',
+          reason: 'Enlace de carga inválido o incompleto.',
+        },
+      };
+    }
+
+    for (const c of adjudicationCases) {
+      if (
+        c.buyer.uploadToken.token === token ||
+        c.seller.uploadToken.token === token
+      ) {
+        return {
+          dossierId: c.id,
+          portalState: buildReceiptPortalScopedContext(c, token),
+        };
+      }
+    }
+
+    return {
+      dossierId: null,
+      portalState: {
+        valid: false,
+        code: 'TOKEN_INVALID',
+        reason:
+          'Enlace no reconocido o manipulado: no coincide con ningún pago autorizado en los expedientes.',
+      },
+    };
+  }, [adjudicationCases, activeReceiptToken]);
+
+  const handlePortalSubmitReceipt = (payload: ReceiptPortalUploadPayload) => {
+    const token = (activeReceiptToken ?? '').trim();
+    const targetDossier = adjudicationCases.find(
+      (c) => c.id === receiptPortalResolution.dossierId
+    );
+    if (!targetDossier || !token) {
+      return {
+        ok: false as const,
+        code: 'TOKEN_INVALID',
+        error: 'Enlace no válido o expediente no encontrado.',
+      };
+    }
+    const result = receiveParticipantPdfReceipt({
+      dossier: targetDossier,
+      token,
+      fileName: payload.fileName,
+      mimeType: payload.mimeType,
+      bytes: payload.bytes,
+      maxBytes: DEFAULT_MAX_RECEIPT_PDF_BYTES,
+      attemptedCaseId: payload.attemptedCaseId,
+      attemptedRole: payload.attemptedRole,
+    });
+    if (!result.ok) {
+      return {
+        ok: false as const,
+        code: result.code,
+        error: result.error,
+      };
+    }
+    handleUpdateAdjudicationCase(result.dossier);
+    return {
+      ok: true as const,
+      upload: result.upload,
+    };
+  };
 
   const navigateTo = (target: ScreenId) => {
     setPreviousScreen(activeScreen);
@@ -541,20 +769,38 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
-  const handleSwitchDemoMode = (authenticated: boolean) => {
-    if (authenticated) {
+  const handleSelectDemoRole = (mode: 'guest' | 'user' | 'admin') => {
+    if (mode === 'admin') {
+      setIsAdminSession(true);
+      setUser({
+        email: 'admin.demo@shitbid.es',
+        displayName: 'Admin SHITBID (Demo)',
+        keepSignedIn: true,
+        verificationStatus: 'verified',
+      });
+      return;
+    }
+
+    setIsAdminSession(false);
+    if (mode === 'user') {
       setUser(DEFAULT_DEMO_USER);
       if (
         activeScreen === 'login' ||
         activeScreen === 'register' ||
-        activeScreen === 'recover-password'
+        activeScreen === 'recover-password' ||
+        activeScreen === 'admin-review' ||
+        activeScreen === 'admin-adjudications'
       ) {
         setActiveScreen('home');
       }
     } else {
       setUser(null);
       setShowVerificationGate(false);
-      if (PRIVATE_SCREENS.includes(activeScreen)) {
+      if (
+        PRIVATE_SCREENS.includes(activeScreen) ||
+        activeScreen === 'admin-review' ||
+        activeScreen === 'admin-adjudications'
+      ) {
         setActiveScreen('home');
       }
     }
@@ -596,10 +842,16 @@ export default function App() {
         updatedAt: new Date().toISOString(),
       };
 
-      // Cálculo autoritativo del precio de salida (20 % uniforme, nunca editable manualmente)
-      const parsedExpected = parsePositiveEuroAmount(merged.expectedPrice);
-      merged.calculatedStartingPrice =
-        parsedExpected !== null ? calculateStartingPrice(parsedExpected) : null;
+      // Cálculo autoritativo de SHITBID: precio orientativo independiente de la reserva y precio de salida = 20 %
+      const nextOrientative = resolveDraftOrientativePrice(merged);
+      const orientativeChanged = base.orientativePrice !== nextOrientative;
+      merged.orientativePrice = nextOrientative;
+      merged.calculatedStartingPrice = calculateStartingPrice(nextOrientative);
+
+      if (orientativeChanged && !('reserveAboveOrientativeConfirmed' in patch)) {
+        merged.reserveAboveOrientativeConfirmed = false;
+        merged.reserveAboveOrientativeConfirmedAt = null;
+      }
 
       if (merged.reserveChoice === 'with_reserve') {
         merged.hasReservePrice = true;
@@ -608,6 +860,8 @@ export default function App() {
       } else if (merged.reserveChoice === 'without_reserve') {
         merged.hasReservePrice = false;
         merged.reservePrice = '';
+        merged.reserveAboveOrientativeConfirmed = false;
+        merged.reserveAboveOrientativeConfirmedAt = null;
       }
 
       const nextDigest = computeVeracityDigest(merged);
@@ -727,12 +981,19 @@ export default function App() {
 
     const finalDigest = computeVeracityDigest({
       ...publishDraft,
+      orientativePrice: pricingResult.dossier.orientativePrice,
       calculatedStartingPrice: pricingResult.dossier.startingPrice,
     });
     const finalizedDraft: PublishDraft = {
       ...publishDraft,
+      orientativePrice: pricingResult.dossier.orientativePrice,
       calculatedStartingPrice: pricingResult.dossier.startingPrice,
       hasReservePrice: pricingResult.dossier.hasReservePrice,
+      reserveAboveOrientativeConfirmed:
+        pricingResult.dossier.reserveAboveOrientativeConfirmed,
+      reserveAboveOrientativeConfirmedAt:
+        pricingResult.dossier.reserveAboveOrientativeConfirmedAt,
+      finalPrice: null,
       sellerIntroCompleted: true,
       sellerIntroStep: 4,
       updatedAt: now,
@@ -932,11 +1193,12 @@ export default function App() {
 
       <DemoSessionBar
         isAuthenticated={isAuthenticated}
+        isAdminSession={isAdminSession}
         verificationStatus={user?.verificationStatus ?? 'unverified'}
         adminPendingCount={adminPendingCount}
         isAdminActive={activeScreen === 'admin-review'}
         isAdjudicationActive={activeScreen === 'admin-adjudications'}
-        onSwitchMode={handleSwitchDemoMode}
+        onSelectRole={handleSelectDemoRole}
         onChangeVerification={handleChangeVerification}
         onOpenAdminReview={() => navigateTo('admin-review')}
         onOpenAdjudications={() => navigateTo('admin-adjudications')}
@@ -1059,7 +1321,47 @@ export default function App() {
           />
         )}
 
-        {activeScreen === 'admin-review' && (
+        {(activeScreen === 'admin-review' ||
+          activeScreen === 'admin-adjudications') &&
+          !isAdminSession && (
+            <section
+              aria-label="Acceso administrativo restringido"
+              className="py-10 max-w-xl mx-auto"
+            >
+              <div className="bg-white rounded-2xl border border-[#DC2626]/30 p-6 space-y-4 shadow-[0_12px_32px_rgba(11,12,14,0.08)]">
+                <p className="text-xs font-black text-[#B91C1C]">
+                  ACCESO DENEGADO · SOLO ADMINISTRACIÓN
+                </p>
+                <h1 className="text-xl font-black text-[#0B0C0E]">
+                  Esta sección requiere rol de administrador
+                </h1>
+                <p className="text-xs sm:text-sm text-[#4B535C] leading-relaxed">
+                  Los datos personales de compradores y vendedores, los justificantes bancarios y el control de comisiones no están disponibles para visitantes ni usuarios estándar.
+                </p>
+                <p className="text-[11.5px] text-[#7C2D12] bg-[#FFF7ED] border border-[#F97316]/35 rounded-xl p-3">
+                  <strong>Nota honesta del prototipo:</strong> este bloqueo actúa en la interfaz SPA. En producción el acceso debe validarse siempre en backend con autenticación real y control de permisos por rol (RBAC).
+                </p>
+                <div className="flex flex-wrap gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectDemoRole('admin')}
+                    className="h-10 px-4 rounded-xl bg-[#0B0C0E] hover:bg-[#23272B] text-[#00C2D1] text-xs font-extrabold cursor-pointer"
+                  >
+                    Activar sesión Admin (Demo)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={goHome}
+                    className="h-10 px-4 rounded-xl bg-[#F2F4F6] hover:bg-[#E5E9EE] text-[#111315] text-xs font-extrabold cursor-pointer"
+                  >
+                    Volver a portada
+                  </button>
+                </div>
+              </div>
+            </section>
+          )}
+
+        {activeScreen === 'admin-review' && isAdminSession && (
           <AdminReviewScreen
             submissions={submissions}
             onUpdateSubmission={handleUpdateSubmission}
@@ -1069,15 +1371,22 @@ export default function App() {
           />
         )}
 
-        {activeScreen === 'admin-adjudications' && (
+        {activeScreen === 'admin-adjudications' && isAdminSession && (
           <AdminAdjudicationScreen
-            dossier={adjudicationCase}
-            adminName="Admin SHITBID (Demo)"
+            dossiers={adjudicationCases}
+            dossier={activeAdjudicationCase}
+            adminName={user?.displayName || 'Admin SHITBID (Demo)'}
             adminPendingReviewCount={adminPendingCount}
-            onUpdateDossier={setAdjudicationCase}
-            onResetSimulation={() =>
-              setAdjudicationCase(createInitialSeat131AdjudicationCase())
-            }
+            storageQuotaWarning={storageQuotaWarning}
+            onSelectDossier={(caseId) => setActiveAdjudicationId(caseId)}
+            onAddDossier={handleAddAdjudicationCase}
+            onUpdateDossier={handleUpdateAdjudicationCase}
+            onResetSimulation={() => {
+              const fresh = createInitialSeat131AdjudicationCase();
+              setAdjudicationCases([fresh]);
+              setActiveAdjudicationId(fresh.id);
+              setStorageQuotaWarning(null);
+            }}
             onOpenReceiptPortal={(token) => {
               setActiveReceiptToken(token);
               navigateTo('receipt-upload-portal');
@@ -1089,10 +1398,11 @@ export default function App() {
 
         {activeScreen === 'receipt-upload-portal' && (
           <ReceiptUploadPortalScreen
-            dossier={adjudicationCase}
-            token={activeReceiptToken ?? ''}
-            onUpdateDossier={setAdjudicationCase}
-            onBackToAdmin={() => navigateTo('admin-adjudications')}
+            portalState={receiptPortalResolution.portalState}
+            onSubmitReceipt={handlePortalSubmitReceipt}
+            onBackToAdmin={() =>
+              isAdminSession ? navigateTo('admin-adjudications') : goHome()
+            }
           />
         )}
 

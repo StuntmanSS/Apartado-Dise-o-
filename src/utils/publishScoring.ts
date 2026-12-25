@@ -1,6 +1,9 @@
 import { AdminSubmission, PublishDraft } from '../types';
 import { resolveEffectiveItvStatus } from './listingFormatters';
-import { validateAuctionPricing } from './auctionPricing';
+import {
+  resolveDraftOrientativePrice,
+  validateAuctionPricing,
+} from './auctionPricing';
 
 export interface FieldEvaluation {
   step: number;
@@ -403,11 +406,12 @@ export function computeVeracityDigest(draft: PublishDraft): string {
     hasPastAccidents: draft.hasPastAccidents,
     hasModifications: draft.hasModifications,
     descriptionGeneral: draft.descriptionGeneral,
-    expectedPrice: draft.expectedPrice,
+    orientativePrice: resolveDraftOrientativePrice(draft),
     calculatedStartingPrice: draft.calculatedStartingPrice ?? null,
     reserveChoice: draft.reserveChoice ?? (draft.hasReservePrice ? 'with_reserve' : ''),
     hasReservePrice: draft.hasReservePrice,
     reservePrice: draft.reservePrice,
+    reserveAboveOrientativeConfirmed: Boolean(draft.reserveAboveOrientativeConfirmed),
     noReserveAccepted: Boolean(draft.noReserveAccepted),
     projectState: draft.projectState,
   };
@@ -601,14 +605,15 @@ export function evaluatePublishDraft(
     }
 
     // --- PASO 5: PRECIO, VÍDEO Y DESCRIPCIÓN ---
+    const resolvedOrientative = resolveDraftOrientativePrice(draft);
     const pricingCheck = validateAuctionPricing({
-      expectedPrice: draft.expectedPrice,
+      orientativePrice: resolvedOrientative,
       reserveChoice: draft.reserveChoice,
       hasReservePrice: draft.hasReservePrice,
       reservePrice: draft.reservePrice,
+      reserveAboveOrientativeConfirmed: draft.reserveAboveOrientativeConfirmed,
       noReserveAccepted: draft.noReserveAccepted,
     });
-    const hasValidExpected = !pricingCheck.errors.some((e) => e.field === 'expectedPrice');
     const reserveChoiceVal =
       draft.reserveChoice === 'with_reserve' ||
       (draft.reserveChoice !== 'without_reserve' && draft.hasReservePrice)
@@ -616,15 +621,6 @@ export function evaluatePublishDraft(
         : draft.reserveChoice === 'without_reserve'
           ? 'without_reserve'
           : '';
-    fields.push(
-      evalField(
-        5,
-        'Precio y reserva',
-        'Cantidad deseada por el vendedor (mayor que 0 €)',
-        hasValidExpected ? (draft.expectedPrice ?? '') : '',
-        true
-      )
-    );
     fields.push(
       evalField(5, 'Precio y reserva', 'Elección de reserva privada', reserveChoiceVal, true)
     );
@@ -634,11 +630,22 @@ export function evaluatePublishDraft(
         evalField(
           5,
           'Precio y reserva',
-          'Importe de reserva privada (superior al precio de salida)',
+          'Importe de reserva privada (igual o superior al precio de salida)',
           hasValidReserve ? (draft.reservePrice ?? '') : '',
           true
         )
       );
+      if (pricingCheck.requiresHighReserveConfirmation) {
+        fields.push(
+          evalField(
+            5,
+            'Precio y reserva',
+            'Confirmación expresa de reserva superior al precio orientativo',
+            draft.reserveAboveOrientativeConfirmed ? 'ok' : '',
+            true
+          )
+        );
+      }
     } else if (reserveChoiceVal === 'without_reserve') {
       fields.push(
         evalField(
@@ -680,17 +687,16 @@ export function evaluatePublishDraft(
     fields.push(evalField(3, 'Estado del proyecto', 'Piezas que faltan', ps.missingParts, false));
     fields.push(evalField(3, 'Estado del proyecto', 'Piezas que se entregan', ps.includedParts, false));
 
-    // Paso 4: Descripción, precio y revisión (misma regla uniforme del 20 % y reserva)
+    // Paso 4: Descripción, precio y revisión (misma regla uniforme del 20 % sobre precio orientativo SHITBID)
+    const projectOrientative = resolveDraftOrientativePrice(draft);
     const projectPricingCheck = validateAuctionPricing({
-      expectedPrice: draft.expectedPrice,
+      orientativePrice: projectOrientative,
       reserveChoice: draft.reserveChoice,
       hasReservePrice: draft.hasReservePrice,
       reservePrice: draft.reservePrice,
+      reserveAboveOrientativeConfirmed: draft.reserveAboveOrientativeConfirmed,
       noReserveAccepted: draft.noReserveAccepted,
     });
-    const projectHasValidExpected = !projectPricingCheck.errors.some(
-      (e) => e.field === 'expectedPrice'
-    );
     const projectReserveChoiceVal =
       draft.reserveChoice === 'with_reserve' ||
       (draft.reserveChoice !== 'without_reserve' && draft.hasReservePrice)
@@ -699,15 +705,6 @@ export function evaluatePublishDraft(
           ? 'without_reserve'
           : '';
     fields.push(evalField(4, 'Descripción del proyecto', 'Descripción general del proyecto', draft.descriptionGeneral, true));
-    fields.push(
-      evalField(
-        4,
-        'Precio y reserva',
-        'Cantidad deseada por el vendedor (mayor que 0 €)',
-        projectHasValidExpected ? (draft.expectedPrice ?? '') : '',
-        true
-      )
-    );
     fields.push(
       evalField(4, 'Precio y reserva', 'Elección de reserva privada', projectReserveChoiceVal, true)
     );
@@ -719,11 +716,22 @@ export function evaluatePublishDraft(
         evalField(
           4,
           'Precio y reserva',
-          'Importe de reserva privada (superior al precio de salida)',
+          'Importe de reserva privada (igual o superior al precio de salida)',
           projectHasValidReserve ? (draft.reservePrice ?? '') : '',
           true
         )
       );
+      if (projectPricingCheck.requiresHighReserveConfirmation) {
+        fields.push(
+          evalField(
+            4,
+            'Precio y reserva',
+            'Confirmación expresa de reserva superior al precio orientativo',
+            draft.reserveAboveOrientativeConfirmed ? 'ok' : '',
+            true
+          )
+        );
+      }
     } else if (projectReserveChoiceVal === 'without_reserve') {
       fields.push(
         evalField(

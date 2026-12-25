@@ -11,11 +11,22 @@ import {
   InvoiceRecord,
   ParticipantPaymentRecord,
   ParticipantRole,
+  PostReleaseIncident,
+  PostReleaseProcedure,
+  PostReleaseWarningRecord,
+  ReceiptPortalScopedContext,
   ReceiptUploadToken,
   RefundRecord,
   RefundStatus,
   SimulatedEmail,
 } from '../types/adjudication';
+import {
+  AuctionClosureEvaluation,
+  AuctionClosureEventInput,
+  SHITBID_BUYER_COMMISSION_EUR,
+  SHITBID_SELLER_COMMISSION_EUR,
+  evaluateAuctionClosureForAdjudication,
+} from './auctionPricing';
 
 export const SHITBID_DEMO_BANK = {
   beneficiary: 'SHITBID AUTOSUBASTAS S.L. (Cuenta Demo)',
@@ -26,6 +37,17 @@ export const SHITBID_DEMO_BANK = {
 };
 
 export const VAT_RATE = 0.21;
+
+/** Comisiones obligatorias vigentes de SHITBID (50 € comprador + 50 € vendedor) */
+export const REQUIRED_BUYER_COMMISSION_EUR = SHITBID_BUYER_COMMISSION_EUR;
+export const REQUIRED_SELLER_COMMISSION_EUR = SHITBID_SELLER_COMMISSION_EUR;
+
+/** Plazo obligatorio de pago de comisiones desde la adjudicación: 48 horas exactas */
+export const PAYMENT_DEADLINE_HOURS = 48;
+
+/** Plazo estándar tras liberación de contactos y prórroga condicionada */
+export const POST_RELEASE_BASE_DAYS = 30;
+export const POST_RELEASE_EXTENSION_DAYS = 15;
 
 /** Tamaño máximo configurable del PDF de justificante (por defecto 5 MB) */
 export const DEFAULT_MAX_RECEIPT_PDF_BYTES = 5 * 1024 * 1024;
@@ -80,6 +102,18 @@ function addDaysIso(baseIso: string, days: number): string {
   const d = new Date(baseIso);
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString();
+}
+
+function addHoursIso(baseIso: string, hours: number): string {
+  const baseMs = Date.parse(baseIso);
+  const safeBase = Number.isFinite(baseMs) ? baseMs : Date.now();
+  return new Date(safeBase + hours * 60 * 60 * 1000).toISOString();
+}
+
+function addMsIso(baseIso: string, deltaMs: number): string {
+  const baseMs = Date.parse(baseIso);
+  const safeBase = Number.isFinite(baseMs) ? baseMs : Date.now();
+  return new Date(safeBase + deltaMs).toISOString();
 }
 
 function fnv1aHex(seed: string, salt = 0): string {
@@ -155,9 +189,62 @@ function computeTokenSignature(params: {
   );
 }
 
+export function computeFinalPriceIntegrityHash(params: {
+  auctionId: string;
+  vehicleId: string;
+  finalPrice: number;
+  awardedAt: string;
+}): string {
+  return fnv1aHex(
+    [
+      params.auctionId,
+      params.vehicleId,
+      roundEuro(params.finalPrice).toFixed(2),
+      params.awardedAt,
+      'SHITBID_FINAL_PRICE_LOCK_V1',
+    ].join('|'),
+    97
+  );
+}
+
 /**
- * 2. IDENTIFICACIÓN AUTOMÁTICA — Genera un token seguro, temporal y no predecible
- * vinculado inequívocamente a expediente, subasta, participante, rol y pago.
+ * Comprueba en el prototipo si el precio final adjudicado conserva su sello de integridad.
+ * Nota: en producción esta inmutabilidad debe garantizarse en base de datos y backend.
+ */
+export function verifyFinalPriceIntegrity(dossier: AdjudicationCase): boolean {
+  if (!Number.isFinite(dossier.finalPrice) || dossier.finalPrice <= 0) {
+    return false;
+  }
+  const expected = computeFinalPriceIntegrityHash({
+    auctionId: dossier.auctionId,
+    vehicleId: dossier.vehicleId,
+    finalPrice: dossier.finalPrice,
+    awardedAt: dossier.awardedAt,
+  });
+  return dossier.finalPriceLocked === true && dossier.finalPriceIntegrityHash === expected;
+}
+
+/**
+ * Comprueba si el plazo de 48 horas para pagar las comisiones ha vencido con pagos pendientes.
+ */
+export function isPaymentDeadlineExpired(
+  dossier: AdjudicationCase,
+  nowIso: string = new Date().toISOString()
+): boolean {
+  const bothPaid =
+    dossier.buyer.paymentStatus === 'confirmed' &&
+    dossier.seller.paymentStatus === 'confirmed';
+  if (bothPaid || dossier.status === 'expediente_cerrado') return false;
+  const nowMs = Date.parse(nowIso);
+  const deadlineMs = Date.parse(dossier.paymentDeadlineAt);
+  return Number.isFinite(nowMs) && Number.isFinite(deadlineMs) && nowMs > deadlineMs;
+}
+
+/**
+ * 2. IDENTIFICACIÓN AUTOMÁTICA — Genera un token temporal y no predecible en el prototipo
+ * vinculado a expediente, subasta, participante, rol y pago.
+ * Vigencia por defecto alineada con el plazo obligatorio de 48 horas.
+ * Nota de seguridad: en producción debe firmarse en servidor con HMAC-SHA256 y secreto privado.
  */
 export function createSecureReceiptUploadToken(params: {
   paymentId: string;
@@ -169,10 +256,14 @@ export function createSecureReceiptUploadToken(params: {
   bankConcept: string;
   expectedAmount: number;
   nowIso?: string;
+  validHours?: number;
   validDays?: number;
 }): ReceiptUploadToken {
   const issuedAt = params.nowIso ?? new Date().toISOString();
-  const expiresAt = addDaysIso(issuedAt, params.validDays ?? 5);
+  const expiresAt =
+    typeof params.validDays === 'number'
+      ? addDaysIso(issuedAt, params.validDays)
+      : addHoursIso(issuedAt, params.validHours ?? PAYMENT_DEADLINE_HOURS);
   const token = `sbdoc_${randomOpaqueHex(12)}`;
   const signature = computeTokenSignature({
     token,
@@ -302,6 +393,36 @@ export function validateReceiptUploadToken(
     role: matchedParticipant.role,
     participant: matchedParticipant,
     tokenData: td,
+  };
+}
+
+/**
+ * Construye el contexto estrictamente acotado para la pantalla del portal de justificantes.
+ * Nunca expone datos personales ni el token de la contraparte.
+ */
+export function buildReceiptPortalScopedContext(
+  dossier: AdjudicationCase,
+  tokenString: string,
+  nowIso?: string
+):
+  | { valid: true; context: ReceiptPortalScopedContext }
+  | { valid: false; code: 'TOKEN_INVALID' | 'TOKEN_EXPIRED' | 'TOKEN_TAMPERED'; reason: string } {
+  const check = validateReceiptUploadToken(dossier, tokenString, { nowIso });
+  if (!check.valid) {
+    return check;
+  }
+  return {
+    valid: true,
+    context: {
+      caseId: dossier.id,
+      auctionId: dossier.auctionId,
+      caseStatus: dossier.status,
+      paymentDeadlineAt: dossier.paymentDeadlineAt,
+      vehicleTitle: dossier.vehicle.title,
+      vehiclePlate: dossier.vehicle.plate,
+      vehicleYear: dossier.vehicle.year,
+      participant: check.participant,
+    },
   };
 }
 
@@ -435,29 +556,43 @@ export function validatePdfReceiptBytes(params: {
     params.bytes.length >= MIN_RECEIPT_PDF_BYTES &&
     params.bytes.length <= maxBytes;
 
-  // Inspección segura de contenido textual ASCII del PDF (hasta 512 KB de muestra para trailer/riesgos)
+  // Inspección íntegra del archivo completo en bloques solapados (sin punto ciego tras 256 KB)
   const decodeSlice = (slice: Uint8Array) => {
     let out = '';
-    for (let i = 0; i < slice.length; i += 1) {
-      out += String.fromCharCode(slice[i]);
+    const step = 0x8000;
+    for (let i = 0; i < slice.length; i += step) {
+      const sub = slice.subarray(i, Math.min(slice.length, i + step));
+      out += String.fromCharCode(...sub);
     }
     return out;
   };
-  const headText = decodeSlice(
-    params.bytes.subarray(0, Math.min(params.bytes.length, 262144))
-  );
+
+  const dangerousPattern =
+    /\/(JavaScript|JS|Launch|OpenAction|AA|RichMedia|EmbeddedFile)\b/i;
+
+  const chunkSize = 262144; // 256 KB por bloque
+  const overlap = 64; // Solapamiento para evitar cortes de palabras clave en bordes de bloque
+  let hasObj = false;
+  let hasEndObj = false;
+  let securityScanClean = true;
+
+  for (let offset = 0; offset < params.bytes.length; offset += chunkSize - overlap) {
+    const end = Math.min(params.bytes.length, offset + chunkSize);
+    const chunkText = decodeSlice(params.bytes.subarray(offset, end));
+    if (!hasObj && chunkText.includes('obj')) hasObj = true;
+    if (!hasEndObj && chunkText.includes('endobj')) hasEndObj = true;
+    if (dangerousPattern.test(chunkText)) {
+      securityScanClean = false;
+      break;
+    }
+    if (end >= params.bytes.length) break;
+  }
+
   const tailText = decodeSlice(
     params.bytes.subarray(Math.max(0, params.bytes.length - 4096))
   );
   const integrityOk =
-    realPdfHeader &&
-    tailText.includes('%%EOF') &&
-    headText.includes('obj') &&
-    headText.includes('endobj');
-
-  const dangerousPattern =
-    /\/(JavaScript|JS|Launch|OpenAction|AA|RichMedia|EmbeddedFile)\b/i;
-  const securityScanClean = !dangerousPattern.test(headText);
+    realPdfHeader && tailText.includes('%%EOF') && hasObj && hasEndObj;
 
   const contentHash = bytesFingerprintHex(params.bytes);
   const duplicateCheckPassed = !params.existingHashes.includes(contentHash);
@@ -564,7 +699,25 @@ export function receiveParticipantPdfReceipt(params: {
     };
   }
 
+  if (params.dossier.status === 'expediente_cerrado') {
+    return {
+      ok: false,
+      code: 'CASE_CLOSED',
+      error:
+        'Este expediente de adjudicación ya está cerrado; no se admiten nuevos justificantes bancarios.',
+    };
+  }
+
   const target = tokenCheck.participant;
+  if (target.paymentStatus === 'confirmed') {
+    return {
+      ok: false,
+      code: 'PAYMENT_ALREADY_CONFIRMED',
+      error:
+        'Tu comisión ya ha sido comprobada y confirmada por administración; no se admiten nuevos justificantes para este pago.',
+    };
+  }
+
   const allExistingHashes = [
     ...params.dossier.buyer.receiptUploads.map((r) => r.contentHash),
     ...params.dossier.seller.receiptUploads.map((r) => r.contentHash),
@@ -730,7 +883,11 @@ export function generateBankConcept(
 }
 
 function computeCaseStatus(dossier: AdjudicationCase): AdjudicationCaseStatus {
-  if (dossier.economicClosedAt) {
+  if (
+    dossier.economicClosedAt ||
+    dossier.postReleaseProcedure?.status === 'compraventa_confirmada' ||
+    dossier.postReleaseProcedure?.status === 'cerrado_por_inactividad'
+  ) {
     return 'expediente_cerrado';
   }
   if (
@@ -767,32 +924,68 @@ export function createAdjudicationCaseFromAuction(
 ):
   | { created: true; dossier: AdjudicationCase }
   | { created: false; reason: string } {
-  if (input.state === 'still_open') {
+  const effectiveState = input.finalAuctionState ?? input.state;
+  if (input.state === 'still_open' || effectiveState === 'still_open') {
     return {
       created: false,
       reason:
         'No se puede crear expediente: la subasta sigue abierta y todavía no ha finalizado.',
     };
   }
-  if (input.state === 'cancelled') {
+  if (input.state === 'cancelled' || effectiveState === 'cancelled') {
     return {
       created: false,
       reason:
         'No se puede crear expediente: la subasta fue cancelada antes de adjudicarse.',
     };
   }
-  if (input.state === 'reserve_not_met') {
+  if (input.state === 'reserve_not_met' || effectiveState === 'reserve_not_met') {
     return {
       created: false,
       reason:
         'No se puede crear expediente: la subasta terminó sin adjudicación (reserva privada no alcanzada).',
     };
   }
-  if (input.state === 'no_winner' || !input.buyer) {
+  if (
+    input.state === 'no_winner' ||
+    effectiveState === 'no_winner' ||
+    !input.buyer
+  ) {
     return {
       created: false,
       reason:
         'No se puede crear expediente: la subasta finalizó sin adjudicatario válido.',
+    };
+  }
+  if (input.state !== 'closed_awarded' || effectiveState !== 'closed_awarded') {
+    return {
+      created: false,
+      reason:
+        'No se puede crear expediente: el estado final de la subasta no corresponde a una adjudicación válida.',
+    };
+  }
+  if (!input.auctionId?.trim()) {
+    return {
+      created: false,
+      reason: 'No se puede crear expediente: falta el identificador auctionId.',
+    };
+  }
+  if (!input.vehicleId?.trim()) {
+    return {
+      created: false,
+      reason: 'No se puede crear expediente: falta el identificador vehicleId.',
+    };
+  }
+  if (!input.sellerId?.trim()) {
+    return {
+      created: false,
+      reason: 'No se puede crear expediente: falta el identificador sellerId.',
+    };
+  }
+  if (!input.buyerId?.trim()) {
+    return {
+      created: false,
+      reason: 'No se puede crear expediente: falta el identificador buyerId.',
     };
   }
   if (!Number.isFinite(input.finalPrice) || input.finalPrice <= 0) {
@@ -800,6 +993,18 @@ export function createAdjudicationCaseFromAuction(
       created: false,
       reason:
         'No se puede crear expediente: el precio final de adjudicación no es válido.',
+    };
+  }
+  if (roundEuro(input.buyer.commissionAmount) !== REQUIRED_BUYER_COMMISSION_EUR) {
+    return {
+      created: false,
+      reason: `Comisión del comprador inválida: debe ser exactamente ${formatEur(REQUIRED_BUYER_COMMISSION_EUR)} (recibido ${formatEur(input.buyer.commissionAmount)}).`,
+    };
+  }
+  if (roundEuro(input.seller.commissionAmount) !== REQUIRED_SELLER_COMMISSION_EUR) {
+    return {
+      created: false,
+      reason: `Comisión del vendedor inválida: debe ser exactamente ${formatEur(REQUIRED_SELLER_COMMISSION_EUR)} (recibido ${formatEur(input.seller.commissionAmount)}).`,
     };
   }
 
@@ -825,8 +1030,9 @@ export function createAdjudicationCaseFromAuction(
     participantName: input.buyer.fullName,
     participantEmail: input.buyer.email,
     bankConcept: buyerConcept,
-    expectedAmount: input.buyer.commissionAmount,
+    expectedAmount: REQUIRED_BUYER_COMMISSION_EUR,
     nowIso,
+    validHours: PAYMENT_DEADLINE_HOURS,
   });
 
   const sellerUploadToken = createSecureReceiptUploadToken({
@@ -837,18 +1043,35 @@ export function createAdjudicationCaseFromAuction(
     participantName: input.seller.fullName,
     participantEmail: input.seller.email,
     bankConcept: sellerConcept,
-    expectedAmount: input.seller.commissionAmount,
+    expectedAmount: REQUIRED_SELLER_COMMISSION_EUR,
     nowIso,
+    validHours: PAYMENT_DEADLINE_HOURS,
   });
 
-  const paymentDeadlineAt = addDaysIso(input.awardedAt, 3);
+  // Regla obligatoria: plazo exacto de 48 horas desde la adjudicación
+  const paymentDeadlineAt = addHoursIso(input.awardedAt, PAYMENT_DEADLINE_HOURS);
+  const lockedFinalPrice = roundEuro(input.finalPrice);
+  const reserveOutcome = input.reserveOutcome ?? 'no_reserve';
+  const finalPriceIntegrityHash = computeFinalPriceIntegrityHash({
+    auctionId: input.auctionId.trim(),
+    vehicleId: input.vehicleId.trim(),
+    finalPrice: lockedFinalPrice,
+    awardedAt: input.awardedAt,
+  });
 
   const dossier: AdjudicationCase = {
     id: caseId,
-    auctionId: input.auctionId,
+    auctionId: input.auctionId.trim(),
+    vehicleId: input.vehicleId.trim(),
+    sellerId: input.sellerId.trim(),
+    buyerId: input.buyerId.trim(),
+    reserveOutcome,
+    finalAuctionState: 'closed_awarded',
     createdAt: nowIso,
     awardedAt: input.awardedAt,
-    finalPrice: roundEuro(input.finalPrice),
+    finalPrice: lockedFinalPrice,
+    finalPriceLocked: true,
+    finalPriceIntegrityHash,
     vehicle: input.vehicle,
     status: 'pendiente_pagos',
     buyer: {
@@ -857,7 +1080,7 @@ export function createAdjudicationCaseFromAuction(
       fullName: input.buyer.fullName,
       email: input.buyer.email,
       phone: input.buyer.phone,
-      commissionAmount: roundEuro(input.buyer.commissionAmount),
+      commissionAmount: REQUIRED_BUYER_COMMISSION_EUR,
       bankConcept: buyerConcept,
       paymentStatus: 'pending',
       receiptStatus: 'not_received',
@@ -872,7 +1095,7 @@ export function createAdjudicationCaseFromAuction(
       fullName: input.seller.fullName,
       email: input.seller.email,
       phone: input.seller.phone,
-      commissionAmount: roundEuro(input.seller.commissionAmount),
+      commissionAmount: REQUIRED_SELLER_COMMISSION_EUR,
       bankConcept: sellerConcept,
       paymentStatus: 'pending',
       receiptStatus: 'not_received',
@@ -897,12 +1120,127 @@ export function createAdjudicationCaseFromAuction(
         actor: 'Sistema SHITBID (automático)',
         category: 'creacion',
         title: `Expediente ${caseId} creado automáticamente`,
-        detail: `Adjudicación válida de ${input.vehicle.title} (${input.vehicle.plate}) por ${formatEur(input.finalPrice)}. Comprador: ${input.buyer.fullName} · Vendedor: ${input.seller.fullName}. Generados enlaces seguros individuales de carga de justificantes PDF y ambos pagos iniciados en ROJO.`,
+        detail: `Subasta ${input.auctionId.trim()} (vehículo ${input.vehicleId.trim()}, estado ${reserveOutcome === 'reserve_met' ? 'reserva alcanzada' : 'sin reserva'}) adjudicada por ${formatEur(lockedFinalPrice)} (importe bloqueado). Plazo de pago: 48 horas exactas (hasta ${formatDateTimeEs(paymentDeadlineAt)}). Comprador: ${input.buyer.fullName} (${input.buyerId.trim()}) · Vendedor: ${input.seller.fullName} (${input.sellerId.trim()}). Comisiones: 50 € + 50 € en estado inicial ROJO.`,
       },
     ],
   };
 
   return { created: true, dossier };
+}
+
+/**
+ * Idempotencia estricta (FASE 3): una misma subasta (auctionId) solo puede generar UN expediente.
+ */
+export function createOrGetAdjudicationCaseFromClosure(
+  existingCases: AdjudicationCase[],
+  input: AuctionClosureInput,
+  nowIso: string = new Date().toISOString()
+):
+  | { created: true; idempotentDuplicate: false; dossier: AdjudicationCase }
+  | {
+      created: false;
+      idempotentDuplicate: true;
+      existingDossier: AdjudicationCase;
+      reason: string;
+    }
+  | { created: false; idempotentDuplicate: false; reason: string } {
+  const normalizedAuctionId = input.auctionId?.trim();
+  if (normalizedAuctionId) {
+    const existing = existingCases.find(
+      (c) => c.auctionId.trim().toLowerCase() === normalizedAuctionId.toLowerCase()
+    );
+    if (existing) {
+      return {
+        created: false,
+        idempotentDuplicate: true,
+        existingDossier: existing,
+        reason: `Idempotencia aplicada: la subasta ${existing.auctionId} ya dispone del expediente ${existing.id}. Una subasta solo puede generar un expediente.`,
+      };
+    }
+  }
+
+  const createdResult = createAdjudicationCaseFromAuction(input, nowIso);
+  if (!createdResult.created) {
+    return {
+      created: false,
+      idempotentDuplicate: false,
+      reason: createdResult.reason,
+    };
+  }
+  return {
+    created: true,
+    idempotentDuplicate: false,
+    dossier: createdResult.dossier,
+  };
+}
+
+/**
+ * Puente oficial conectado con PRECIOS (evaluateAuctionClosureForAdjudication):
+ * Evalúa el cierre definitivo de la subasta, bloquea cierres no adjudicados y aplica idempotencia estricta.
+ */
+export function ingestAuctionClosureEvent(
+  existingCases: AdjudicationCase[],
+  eventInput: AuctionClosureEventInput,
+  nowIso: string = new Date().toISOString()
+):
+  | {
+      created: true;
+      idempotentDuplicate: false;
+      dossier: AdjudicationCase;
+      evaluation: AuctionClosureEvaluation;
+    }
+  | {
+      created: false;
+      idempotentDuplicate: true;
+      existingDossier: AdjudicationCase;
+      reason: string;
+      evaluation: AuctionClosureEvaluation;
+    }
+  | {
+      created: false;
+      idempotentDuplicate: false;
+      reason: string;
+      evaluation: AuctionClosureEvaluation;
+    } {
+  const evaluation = evaluateAuctionClosureForAdjudication(eventInput);
+  if (!evaluation.canCreateAdjudication) {
+    return {
+      created: false,
+      idempotentDuplicate: false,
+      reason: evaluation.reason,
+      evaluation,
+    };
+  }
+
+  const result = createOrGetAdjudicationCaseFromClosure(
+    existingCases,
+    evaluation.adjudicationInput,
+    nowIso
+  );
+
+  if (result.created) {
+    return {
+      created: true,
+      idempotentDuplicate: false,
+      dossier: result.dossier,
+      evaluation,
+    };
+  }
+  if (result.idempotentDuplicate) {
+    return {
+      created: false,
+      idempotentDuplicate: true,
+      existingDossier: result.existingDossier,
+      reason: result.reason,
+      evaluation,
+    };
+  }
+  return {
+    created: false,
+    idempotentDuplicate: false,
+    reason: result.reason,
+    evaluation,
+  };
 }
 
 /**
@@ -1010,6 +1348,19 @@ export function confirmParticipantPayment(
 ):
   | { ok: true; dossier: AdjudicationCase }
   | { ok: false; error: string } {
+  if (!verifyFinalPriceIntegrity(dossier)) {
+    return {
+      ok: false,
+      error:
+        'Integridad comprometida: el precio final del expediente no coincide con el sello de cierre de la subasta.',
+    };
+  }
+  if (dossier.status === 'expediente_cerrado') {
+    return {
+      ok: false,
+      error: 'No se pueden confirmar pagos en un expediente ya cerrado.',
+    };
+  }
   if (!input.bankDeclarationAccepted) {
     return {
       ok: false,
@@ -1057,6 +1408,13 @@ export function confirmParticipantPayment(
   }
 
   const amountTotal = roundEuro(input.amountReceived);
+  const requiredCommission = roundEuro(target.commissionAmount);
+  if (amountTotal < requiredCommission) {
+    return {
+      ok: false,
+      error: `Pago incompleto bloqueado: la comisión obligatoria del ${role === 'buyer' ? 'comprador' : 'vendedor'} es de ${formatEur(requiredCommission)} y el importe recibido es ${formatEur(amountTotal)} (faltan ${formatEur(roundEuro(requiredCommission - amountTotal))}).`,
+    };
+  }
   const taxBase = roundEuro(amountTotal / (1 + VAT_RATE));
   const vatAmount = roundEuro(amountTotal - taxBase);
   const roleSuffix = role === 'buyer' ? 'C' : 'V';
@@ -1249,8 +1607,116 @@ function buildContactReleaseEmail(
   };
 }
 
+function buildPostReleaseWarnings(
+  startedAtIso: string,
+  deadlineAtIso: string,
+  existingWarnings?: PostReleaseWarningRecord[]
+): PostReleaseWarningRecord[] {
+  const prevByKey = new Map(
+    (existingWarnings ?? []).map((w) => [w.milestoneKey, w] as const)
+  );
+  const startMs = Date.parse(startedAtIso);
+  const endMs = Date.parse(deadlineAtIso);
+  const spanMs = Math.max(1, endMs - startMs);
+  const dayMs = 24 * 60 * 60 * 1000;
+
+  const day20Iso = new Date(
+    Math.min(endMs - 2 * dayMs, startMs + Math.round(spanMs * (20 / 30)))
+  ).toISOString();
+  const day27Iso = new Date(
+    Math.min(endMs - dayMs, endMs - 3 * dayMs)
+  ).toISOString();
+  const day29Iso = new Date(Math.max(startMs, endMs - dayMs)).toISOString();
+
+  const definitions: {
+    milestoneKey: PostReleaseWarningRecord['milestoneKey'];
+    label: string;
+    scheduledFor: string;
+  }[] = [
+    {
+      milestoneKey: 'day_20',
+      label: 'Aviso recordatorio (tramo final — 10 días restantes aprox.)',
+      scheduledFor: day20Iso,
+    },
+    {
+      milestoneKey: 'day_27',
+      label: 'Aviso previo de vencimiento (3 días restantes)',
+      scheduledFor: day27Iso,
+    },
+    {
+      milestoneKey: 'day_29_final_24h',
+      label: 'Último aviso (24 horas antes del cierre por inactividad)',
+      scheduledFor: day29Iso,
+    },
+    {
+      milestoneKey: 'inactivity_expired',
+      label: 'Vencimiento del plazo — evaluación de cierre por inactividad',
+      scheduledFor: deadlineAtIso,
+    },
+  ];
+
+  return definitions.map((def) => {
+    const prev = prevByKey.get(def.milestoneKey);
+    return {
+      id: prev?.id ?? `WARN-${def.milestoneKey}`,
+      milestoneKey: def.milestoneKey,
+      label: def.label,
+      scheduledFor: def.scheduledFor,
+      triggeredAt: prev?.triggeredAt ?? null,
+      status: prev?.status ?? 'programado_pendiente_backend',
+      simulatedExecutionNote:
+        prev?.simulatedExecutionNote ??
+        'Programado en el expediente. El envío automático en segundo plano requiere un cron/scheduler en servidor backend.',
+    };
+  });
+}
+
+export function buildInitialPostReleaseProcedure(
+  startedAtIso: string,
+  notes: string
+): PostReleaseProcedure {
+  const deadlineAt = addDaysIso(startedAtIso, POST_RELEASE_BASE_DAYS);
+  return {
+    startedAt: startedAtIso,
+    deadlineAt,
+    baseNaturalDays: 30,
+    naturalDays: POST_RELEASE_BASE_DAYS,
+    pausedAt: null,
+    accumulatedPausedMs: 0,
+    status: 'en_plazo_30_dias',
+    buyerConfirmation: {
+      confirmed: false,
+      confirmedAt: null,
+      confirmedBy: null,
+    },
+    sellerConfirmation: {
+      confirmed: false,
+      confirmedAt: null,
+      confirmedBy: null,
+    },
+    incidents: [],
+    extension15Days: {
+      extraDays: 15,
+      requestedAt: null,
+      buyerAccepted: false,
+      buyerAcceptedAt: null,
+      sellerAccepted: false,
+      sellerAcceptedAt: null,
+      activated: false,
+      activatedAt: null,
+    },
+    warnings: buildPostReleaseWarnings(startedAtIso, deadlineAt),
+    closedAt: null,
+    closedReason: null,
+    countsAsCompletedSale: false,
+    addsToSellerStats: false,
+    notes,
+  };
+}
+
 /**
  * 6. FASE 3 — LIBERACIÓN DE CONTACTOS Y FICHA DEL VEHÍCULO
+ * Bloquea cualquier repetición cuando la liberación ya fue completada o está en fallo parcial.
  */
 export function releaseContactsAndVehicleSheet(
   dossier: AdjudicationCase,
@@ -1262,11 +1728,32 @@ export function releaseContactsAndVehicleSheet(
 ):
   | { ok: true; dossier: AdjudicationCase }
   | { ok: false; error: string } {
+  if (!verifyFinalPriceIntegrity(dossier)) {
+    return {
+      ok: false,
+      error:
+        'Integridad comprometida: el precio final del expediente no coincide con el sello de cierre de la subasta.',
+    };
+  }
   if (!canReleaseContacts(dossier)) {
     return {
       ok: false,
       error:
         'Bloqueado por seguridad: no se pueden liberar contactos mientras falte por confirmar el ingreso bancario del comprador o del vendedor.',
+    };
+  }
+  if (dossier.contactRelease?.overallResult === 'completed') {
+    return {
+      ok: false,
+      error:
+        'Liberación repetida bloqueada: los contactos y la ficha del vehículo ya fueron enviados a ambas partes. No se permite volver a liberar ni reiniciar el plazo de 30 días.',
+    };
+  }
+  if (dossier.contactRelease?.overallResult === 'partial_failure') {
+    return {
+      ok: false,
+      error:
+        'Ya existe una liberación parcial registrada. Utiliza el botón de reintento individual sobre el correo fallido para no duplicar el correo ya entregado.',
     };
   }
 
@@ -1300,14 +1787,10 @@ export function releaseContactsAndVehicleSheet(
       overallResult: bothSent ? 'completed' : 'partial_failure',
     },
     postReleaseProcedure: bothSent
-      ? {
-          startedAt: nowIso,
-          deadlineAt: addDaysIso(nowIso, 30),
-          naturalDays: 30,
-          status: 'en_plazo_30_dias',
-          notes:
-            'Contactos y ficha PDF entregados a comprador y vendedor. Abierto plazo de 30 días naturales para completar la compraventa y confirmar la operación.',
-        }
+      ? buildInitialPostReleaseProcedure(
+          nowIso,
+          'Contactos y ficha PDF entregados a comprador y vendedor. Abierto plazo de 30 días naturales para completar la compraventa y confirmar la operación.'
+        )
       : dossier.postReleaseProcedure,
     auditLog: appendAudit(dossier.auditLog, {
       timestamp: nowIso,
@@ -1378,16 +1861,13 @@ export function retryFailedContactEmail(
       sellerEmail: nextSellerEmail,
       overallResult: bothSent ? 'completed' : 'partial_failure',
     },
-    postReleaseProcedure: bothSent
-      ? {
-          startedAt: nowIso,
-          deadlineAt: addDaysIso(nowIso, 30),
-          naturalDays: 30,
-          status: 'en_plazo_30_dias',
-          notes:
-            'Reintento completado sin duplicar el envío previo. Abierto plazo de 30 días naturales para completar la compraventa.',
-        }
-      : dossier.postReleaseProcedure,
+    postReleaseProcedure:
+      bothSent && !dossier.postReleaseProcedure
+        ? buildInitialPostReleaseProcedure(
+            nowIso,
+            'Reintento completado sin duplicar el envío previo. Abierto plazo de 30 días naturales para completar la compraventa.'
+          )
+        : dossier.postReleaseProcedure,
     auditLog: appendAudit(dossier.auditLog, {
       timestamp: nowIso,
       actor: adminName,
@@ -1399,6 +1879,689 @@ export function retryFailedContactEmail(
 
   updated.status = computeCaseStatus(updated);
   return { ok: true, dossier: updated };
+}
+
+/* ============================================================================
+ * PROCEDIMIENTO DE 30 DÍAS TRAS LA LIBERACIÓN DE CONTACTOS
+ * - Confirmación independiente comprador / vendedor
+ * - Incidencias con pausa automática del plazo
+ * - Prórroga de +15 días SOLO con incidencia activa y aceptación expresa de ambas partes
+ * - Avisos en los momentos establecidos (identificando qué requiere cron en backend)
+ * - Cierre por inactividad (NUNCA cuenta como venta completada ni suma al vendedor)
+ * ============================================================================ */
+
+export function hasActivePostReleaseIncident(
+  proc: PostReleaseProcedure | null | undefined
+): boolean {
+  if (!proc) return false;
+  return proc.incidents.some((inc) => inc.active);
+}
+
+/**
+ * Registra la confirmación independiente de compraventa de comprador o vendedor.
+ * Solo cuando ambas partes confirman el expediente pasa a 'compraventa_confirmada'.
+ */
+export function recordPostReleasePartyConfirmation(
+  dossier: AdjudicationCase,
+  role: ParticipantRole,
+  options?: {
+    actorName?: string;
+    notes?: string;
+    nowIso?: string;
+  }
+):
+  | { ok: true; dossier: AdjudicationCase }
+  | { ok: false; error: string } {
+  const proc = dossier.postReleaseProcedure;
+  if (!proc) {
+    return {
+      ok: false,
+      error:
+        'El procedimiento de 30 días aún no está activo (requiere liberación completa de contactos).',
+    };
+  }
+  if (
+    proc.status === 'compraventa_confirmada' ||
+    proc.status === 'cerrado_por_inactividad'
+  ) {
+    return {
+      ok: false,
+      error:
+        'El procedimiento de 30 días ya está cerrado; no admite nuevas confirmaciones.',
+    };
+  }
+
+  const targetConf =
+    role === 'buyer' ? proc.buyerConfirmation : proc.sellerConfirmation;
+  if (targetConf.confirmed) {
+    return {
+      ok: false,
+      error: `El ${role === 'buyer' ? 'comprador' : 'vendedor'} ya había confirmado la compraventa.`,
+    };
+  }
+
+  const nowIso = options?.nowIso ?? new Date().toISOString();
+  const participant = role === 'buyer' ? dossier.buyer : dossier.seller;
+  const actor =
+    options?.actorName?.trim() ||
+    `${participant.fullName} (${role === 'buyer' ? 'comprador' : 'vendedor'})`;
+
+  const nextBuyerConf =
+    role === 'buyer'
+      ? {
+          confirmed: true,
+          confirmedAt: nowIso,
+          confirmedBy: actor,
+          notes: options?.notes?.trim() || undefined,
+        }
+      : proc.buyerConfirmation;
+
+  const nextSellerConf =
+    role === 'seller'
+      ? {
+          confirmed: true,
+          confirmedAt: nowIso,
+          confirmedBy: actor,
+          notes: options?.notes?.trim() || undefined,
+        }
+      : proc.sellerConfirmation;
+
+  const bothConfirmed = nextBuyerConf.confirmed && nextSellerConf.confirmed;
+
+  const nextProc: PostReleaseProcedure = {
+    ...proc,
+    buyerConfirmation: nextBuyerConf,
+    sellerConfirmation: nextSellerConf,
+    status: bothConfirmed ? 'compraventa_confirmada' : proc.status,
+    pausedAt: bothConfirmed ? null : proc.pausedAt,
+    closedAt: bothConfirmed ? nowIso : proc.closedAt,
+    closedReason: bothConfirmed
+      ? 'Compraventa confirmada de forma independiente por comprador y vendedor.'
+      : proc.closedReason,
+    countsAsCompletedSale: bothConfirmed,
+    addsToSellerStats: bothConfirmed,
+    notes: bothConfirmed
+      ? 'Operación completada: constan ambas confirmaciones independientes de comprador y vendedor.'
+      : `Confirmación registrada por el ${role === 'buyer' ? 'comprador' : 'vendedor'}. Pendiente la confirmación independiente de la otra parte.`,
+  };
+
+  const roleLabel = role === 'buyer' ? 'comprador' : 'vendedor';
+  const updated: AdjudicationCase = {
+    ...dossier,
+    postReleaseProcedure: nextProc,
+    economicClosedAt: bothConfirmed
+      ? dossier.economicClosedAt ?? nowIso
+      : dossier.economicClosedAt,
+    auditLog: appendAudit(dossier.auditLog, {
+      timestamp: nowIso,
+      actor,
+      category: 'procedimiento_30d',
+      title: bothConfirmed
+        ? `Compraventa confirmada por ambas partes (última confirmación: ${roleLabel})`
+        : `Confirmación independiente de compraventa registrada (${roleLabel})`,
+      detail: bothConfirmed
+        ? `Confirmado por comprador (${nextBuyerConf.confirmedBy}) y vendedor (${nextSellerConf.confirmedBy}). Expediente cerrado como venta completada y computable para estadísticas del vendedor.`
+        : `${participant.fullName} confirmó la operación. A la espera de la confirmación independiente de la contraparte.`,
+    }),
+  };
+
+  updated.status = computeCaseStatus(updated);
+  return { ok: true, dossier: updated };
+}
+
+/**
+ * Abre una incidencia en el procedimiento de 30 días y PAUSA el cómputo del plazo.
+ */
+export function openPostReleaseIncident(
+  dossier: AdjudicationCase,
+  input: {
+    role: ParticipantRole;
+    reason: string;
+    actorName?: string;
+    nowIso?: string;
+  }
+):
+  | { ok: true; dossier: AdjudicationCase; incident: PostReleaseIncident }
+  | { ok: false; error: string } {
+  const proc = dossier.postReleaseProcedure;
+  if (!proc) {
+    return {
+      ok: false,
+      error: 'El procedimiento de 30 días aún no está activo.',
+    };
+  }
+  if (
+    proc.status === 'compraventa_confirmada' ||
+    proc.status === 'cerrado_por_inactividad'
+  ) {
+    return {
+      ok: false,
+      error: 'No se puede abrir una incidencia en un expediente ya cerrado.',
+    };
+  }
+  const cleanReason = input.reason.trim();
+  if (cleanReason.length < 5) {
+    return {
+      ok: false,
+      error: 'Describe brevemente el motivo de la incidencia (mínimo 5 caracteres).',
+    };
+  }
+
+  const nowIso = input.nowIso ?? new Date().toISOString();
+  const participant = input.role === 'buyer' ? dossier.buyer : dossier.seller;
+  const actor =
+    input.actorName?.trim() ||
+    `${participant.fullName} (${input.role === 'buyer' ? 'comprador' : 'vendedor'})`;
+
+  const incident: PostReleaseIncident = {
+    id: `INC-${dossier.id}-${String(proc.incidents.length + 1).padStart(2, '0')}`,
+    openedBy: input.role,
+    openedByName: participant.fullName,
+    openedAt: nowIso,
+    reason: cleanReason,
+    active: true,
+    resolvedAt: null,
+    resolvedBy: null,
+    resolutionNotes: null,
+  };
+
+  const nextProc: PostReleaseProcedure = {
+    ...proc,
+    status: 'pausado_por_incidencia',
+    pausedAt: proc.pausedAt ?? nowIso,
+    incidents: [incident, ...proc.incidents],
+    notes: `Plazo pausado por incidencia activa (${incident.id}) abierta por el ${input.role === 'buyer' ? 'comprador' : 'vendedor'}: ${cleanReason}`,
+  };
+
+  const updated: AdjudicationCase = {
+    ...dossier,
+    postReleaseProcedure: nextProc,
+    auditLog: appendAudit(dossier.auditLog, {
+      timestamp: nowIso,
+      actor,
+      category: 'procedimiento_30d',
+      title: `Incidencia ${incident.id} abierta — plazo de 30 días PAUSADO`,
+      detail: `Abierta por ${participant.fullName} (${input.role === 'buyer' ? 'comprador' : 'vendedor'}). Motivo: ${cleanReason}. El reloj de inactividad queda pausado mientras la incidencia siga activa.`,
+    }),
+  };
+
+  return { ok: true, dossier: updated, incident };
+}
+
+/**
+ * Resuelve una incidencia activa y reanuda el plazo sumando el tiempo pausado a la fecha límite.
+ */
+export function resolvePostReleaseIncident(
+  dossier: AdjudicationCase,
+  input: {
+    incidentId: string;
+    resolvedBy: string;
+    resolutionNotes: string;
+    nowIso?: string;
+  }
+):
+  | { ok: true; dossier: AdjudicationCase }
+  | { ok: false; error: string } {
+  const proc = dossier.postReleaseProcedure;
+  if (!proc) {
+    return { ok: false, error: 'El procedimiento de 30 días no está activo.' };
+  }
+  const target = proc.incidents.find((inc) => inc.id === input.incidentId);
+  if (!target || !target.active) {
+    return {
+      ok: false,
+      error: 'No se encontró una incidencia activa con ese identificador.',
+    };
+  }
+
+  const nowIso = input.nowIso ?? new Date().toISOString();
+  const nextIncidents = proc.incidents.map((inc) =>
+    inc.id === input.incidentId
+      ? {
+          ...inc,
+          active: false,
+          resolvedAt: nowIso,
+          resolvedBy: input.resolvedBy.trim() || 'Administración SHITBID',
+          resolutionNotes:
+            input.resolutionNotes.trim() || 'Incidencia resuelta y documentada.',
+        }
+      : inc
+  );
+
+  const stillHasActive = nextIncidents.some((inc) => inc.active);
+  let nextDeadline = proc.deadlineAt;
+  let nextAccumulatedPausedMs = proc.accumulatedPausedMs;
+  let nextPausedAt = proc.pausedAt;
+
+  if (!stillHasActive && proc.pausedAt) {
+    const pausedDeltaMs = Math.max(
+      0,
+      Date.parse(nowIso) - Date.parse(proc.pausedAt)
+    );
+    nextAccumulatedPausedMs += pausedDeltaMs;
+    nextDeadline = addMsIso(proc.deadlineAt, pausedDeltaMs);
+    nextPausedAt = null;
+  }
+
+  const nextStatus = stillHasActive
+    ? 'pausado_por_incidencia'
+    : proc.extension15Days.activated
+      ? 'prorroga_15_dias'
+      : 'en_plazo_30_dias';
+
+  const nextProc: PostReleaseProcedure = {
+    ...proc,
+    status: nextStatus,
+    pausedAt: nextPausedAt,
+    accumulatedPausedMs: nextAccumulatedPausedMs,
+    deadlineAt: nextDeadline,
+    incidents: nextIncidents,
+    warnings: buildPostReleaseWarnings(proc.startedAt, nextDeadline, proc.warnings),
+    notes: stillHasActive
+      ? 'Incidencia cerrada, pero existen otras incidencias activas manteniendo la pausa.'
+      : `Incidencia ${input.incidentId} resuelta. Cómputo reanudado hasta ${formatDateOnlyEs(nextDeadline)} (tiempo en pausa compensado).`,
+  };
+
+  const updated: AdjudicationCase = {
+    ...dossier,
+    postReleaseProcedure: nextProc,
+    auditLog: appendAudit(dossier.auditLog, {
+      timestamp: nowIso,
+      actor: input.resolvedBy.trim() || 'Administración SHITBID',
+      category: 'procedimiento_30d',
+      title: `Incidencia ${input.incidentId} resuelta${stillHasActive ? '' : ' — cómputo reanudado'}`,
+      detail: `${input.resolutionNotes.trim() || 'Resolución registrada.'} Nueva fecha límite efectiva: ${formatDateTimeEs(nextDeadline)}.`,
+    }),
+  };
+
+  return { ok: true, dossier: updated };
+}
+
+/**
+ * Registra la aceptación expresa de la prórroga de 15 días.
+ * REGLA ESTRICTA:
+ * 1) Solo permitida si existe una INCIDENCIA ACTIVA.
+ * 2) Solo se activa cuando tanto COMPRADOR como VENDEDOR la han aceptado expresamente.
+ */
+export function recordPostReleaseExtensionConsent(
+  dossier: AdjudicationCase,
+  role: ParticipantRole,
+  options?: {
+    actorName?: string;
+    nowIso?: string;
+  }
+):
+  | { ok: true; dossier: AdjudicationCase; activated: boolean }
+  | { ok: false; error: string } {
+  const proc = dossier.postReleaseProcedure;
+  if (!proc) {
+    return { ok: false, error: 'El procedimiento de 30 días no está activo.' };
+  }
+  if (
+    proc.status === 'compraventa_confirmada' ||
+    proc.status === 'cerrado_por_inactividad'
+  ) {
+    return {
+      ok: false,
+      error: 'El expediente ya está cerrado; no se puede prorrogar.',
+    };
+  }
+  if (proc.extension15Days.activated) {
+    return {
+      ok: false,
+      error: 'La prórroga única de 15 días naturales ya fue activada.',
+    };
+  }
+  if (!hasActivePostReleaseIncident(proc)) {
+    return {
+      ok: false,
+      error:
+        'Prórroga bloqueada: la ampliación de 15 días únicamente está permitida cuando existe una incidencia activa y ambas partes la aceptan expresamente.',
+    };
+  }
+
+  const nowIso = options?.nowIso ?? new Date().toISOString();
+  const participant = role === 'buyer' ? dossier.buyer : dossier.seller;
+  const actor =
+    options?.actorName?.trim() ||
+    `${participant.fullName} (${role === 'buyer' ? 'comprador' : 'vendedor'})`;
+
+  if (role === 'buyer' && proc.extension15Days.buyerAccepted) {
+    return {
+      ok: false,
+      error: 'El comprador ya había aceptado expresamente la prórroga de 15 días.',
+    };
+  }
+  if (role === 'seller' && proc.extension15Days.sellerAccepted) {
+    return {
+      ok: false,
+      error: 'El vendedor ya había aceptado expresamente la prórroga de 15 días.',
+    };
+  }
+
+  const buyerAccepted = role === 'buyer' ? true : proc.extension15Days.buyerAccepted;
+  const sellerAccepted =
+    role === 'seller' ? true : proc.extension15Days.sellerAccepted;
+  const bothAccepted = buyerAccepted && sellerAccepted;
+
+  const nextDeadline = bothAccepted
+    ? addDaysIso(proc.deadlineAt, POST_RELEASE_EXTENSION_DAYS)
+    : proc.deadlineAt;
+
+  const nextProc: PostReleaseProcedure = {
+    ...proc,
+    deadlineAt: nextDeadline,
+    naturalDays: bothAccepted
+      ? proc.baseNaturalDays + POST_RELEASE_EXTENSION_DAYS
+      : proc.naturalDays,
+    status: bothAccepted ? 'prorroga_15_dias' : proc.status,
+    extension15Days: {
+      ...proc.extension15Days,
+      requestedAt: proc.extension15Days.requestedAt ?? nowIso,
+      buyerAccepted,
+      buyerAcceptedAt:
+        role === 'buyer' ? nowIso : proc.extension15Days.buyerAcceptedAt,
+      sellerAccepted,
+      sellerAcceptedAt:
+        role === 'seller' ? nowIso : proc.extension15Days.sellerAcceptedAt,
+      activated: bothAccepted,
+      activatedAt: bothAccepted ? nowIso : null,
+    },
+    warnings: bothAccepted
+      ? buildPostReleaseWarnings(proc.startedAt, nextDeadline, proc.warnings)
+      : proc.warnings,
+    notes: bothAccepted
+      ? `Prórroga de +15 días activada por acuerdo expreso de comprador y vendedor con incidencia activa. Nueva fecha límite: ${formatDateOnlyEs(nextDeadline)}.`
+      : `Aceptación de prórroga de +15 días registrada por el ${role === 'buyer' ? 'comprador' : 'vendedor'}. Pendiente la aceptación expresa de la otra parte.`,
+  };
+
+  const roleLabel = role === 'buyer' ? 'comprador' : 'vendedor';
+  const updated: AdjudicationCase = {
+    ...dossier,
+    postReleaseProcedure: nextProc,
+    auditLog: appendAudit(dossier.auditLog, {
+      timestamp: nowIso,
+      actor,
+      category: 'procedimiento_30d',
+      title: bothAccepted
+        ? 'Prórroga de +15 días ACTIVADA (incidencia activa + acuerdo de ambas partes)'
+        : `Aceptación de prórroga +15 días registrada (${roleLabel}) — pendiente contraparte`,
+      detail: bothAccepted
+        ? `Comprador y vendedor han aceptado expresamente ampliar 15 días el plazo sobre la incidencia activa. Plazo total: 45 días naturales (nuevo límite ${formatDateTimeEs(nextDeadline)}).`
+        : `${participant.fullName} aceptó la prórroga de 15 días. La ampliación no entra en vigor hasta constar la aceptación expresa de la otra parte.`,
+    }),
+  };
+
+  return { ok: true, dossier: updated, activated: bothAccepted };
+}
+
+/**
+ * Evalúa hitos de aviso y posible cierre por inactividad en una fecha de referencia.
+ * IMPORTANTE (honestidad técnica): en esta SPA sin backend esta función solo se ejecuta
+ * al abrir la aplicación o al invocarla manualmente en pruebas/simulación.
+ * El disparo verdaderamente automático en segundo plano requiere un cron/worker en servidor.
+ */
+export function evaluatePostReleaseSchedule(
+  dossier: AdjudicationCase,
+  referenceNowIso: string = new Date().toISOString(),
+  actorName: string = 'Evaluador cliente SPA (simulado; en producción requiere cron en backend)'
+): {
+  dossier: AdjudicationCase;
+  newlyTriggeredWarnings: PostReleaseWarningRecord[];
+  closedByInactivity: boolean;
+} {
+  const proc = dossier.postReleaseProcedure;
+  if (
+    !proc ||
+    proc.status === 'compraventa_confirmada' ||
+    proc.status === 'cerrado_por_inactividad'
+  ) {
+    return {
+      dossier,
+      newlyTriggeredWarnings: [],
+      closedByInactivity: false,
+    };
+  }
+
+  // Mientras exista una incidencia activa, el plazo está PAUSADO: no vencen avisos finales ni cierra por inactividad.
+  if (hasActivePostReleaseIncident(proc)) {
+    return {
+      dossier,
+      newlyTriggeredWarnings: [],
+      closedByInactivity: false,
+    };
+  }
+
+  const nowMs = Date.parse(referenceNowIso);
+  const deadlineMs = Date.parse(proc.deadlineAt);
+  if (!Number.isFinite(nowMs) || !Number.isFinite(deadlineMs)) {
+    return {
+      dossier,
+      newlyTriggeredWarnings: [],
+      closedByInactivity: false,
+    };
+  }
+
+  const newlyTriggered: PostReleaseWarningRecord[] = [];
+  const updatedWarnings: PostReleaseWarningRecord[] = proc.warnings.map((w) => {
+    const targetMs = Date.parse(w.scheduledFor);
+    if (
+      w.triggeredAt === null &&
+      Number.isFinite(targetMs) &&
+      nowMs >= targetMs
+    ) {
+      const triggered: PostReleaseWarningRecord = {
+        ...w,
+        triggeredAt: referenceNowIso,
+        status: 'evaluado_en_cliente',
+        simulatedExecutionNote:
+          'Evaluado en cliente al abrir/simular la fecha límite. El envío automático real requiere scheduler/cron y SMTP en backend.',
+      };
+      newlyTriggered.push(triggered);
+      return triggered;
+    }
+    return w;
+  });
+
+  const bothConfirmed =
+    proc.buyerConfirmation.confirmed && proc.sellerConfirmation.confirmed;
+  const shouldCloseByInactivity = !bothConfirmed && nowMs >= deadlineMs;
+
+  if (newlyTriggered.length === 0 && !shouldCloseByInactivity) {
+    return {
+      dossier,
+      newlyTriggeredWarnings: [],
+      closedByInactivity: false,
+    };
+  }
+
+  let nextLog = dossier.auditLog;
+  for (const warn of newlyTriggered) {
+    if (warn.milestoneKey !== 'inactivity_expired') {
+      nextLog = appendAudit(nextLog, {
+        timestamp: referenceNowIso,
+        actor: actorName,
+        category: 'procedimiento_30d',
+        title: `Aviso de plazo evaluado en cliente: ${warn.label}`,
+        detail: `Hito programado para ${formatDateTimeEs(warn.scheduledFor)}. Nota: ejecución evaluada en la SPA (el envío automático real requiere backend).`,
+      });
+    }
+  }
+
+  const nextProc: PostReleaseProcedure = {
+    ...proc,
+    warnings: updatedWarnings,
+    ...(shouldCloseByInactivity
+      ? {
+          status: 'cerrado_por_inactividad' as const,
+          closedAt: referenceNowIso,
+          closedReason:
+            'Cierre por inactividad al vencer el plazo natural sin confirmaciones de ambas partes ni incidencia activa.',
+          countsAsCompletedSale: false,
+          addsToSellerStats: false,
+          notes:
+            'Expediente cerrado por inactividad. NO cuenta como venta completada ni se suma a las estadísticas del vendedor.',
+        }
+      : {}),
+  };
+
+  if (shouldCloseByInactivity) {
+    nextLog = appendAudit(nextLog, {
+      timestamp: referenceNowIso,
+      actor: actorName,
+      category: 'procedimiento_30d',
+      title: 'Expediente cerrado por inactividad (NO computa como venta)',
+      detail: `Vencido el plazo (${formatDateTimeEs(proc.deadlineAt)}) sin confirmación de comprador y vendedor ni incidencia activa. Marcado con countsAsCompletedSale=false y addsToSellerStats=false.`,
+    });
+  }
+
+  const updated: AdjudicationCase = {
+    ...dossier,
+    postReleaseProcedure: nextProc,
+    auditLog: nextLog,
+  };
+  updated.status = computeCaseStatus(updated);
+
+  return {
+    dossier: updated,
+    newlyTriggeredWarnings: newlyTriggered,
+    closedByInactivity: shouldCloseByInactivity,
+  };
+}
+
+/**
+ * Regla obligatoria de negocio: solo los expedientes confirmados por ambas partes
+ * cuentan como venta completada; los cerrados por inactividad NUNCA cuentan.
+ */
+export function doesAdjudicationCountAsCompletedSale(
+  dossier: AdjudicationCase
+): boolean {
+  return (
+    dossier.postReleaseProcedure?.status === 'compraventa_confirmada' &&
+    dossier.postReleaseProcedure.countsAsCompletedSale === true
+  );
+}
+
+/**
+ * Regla obligatoria de negocio: los expedientes cerrados por inactividad NUNCA
+ * se incluyen en las estadísticas de ventas del vendedor.
+ */
+export function doesAdjudicationAddToSellerStats(
+  dossier: AdjudicationCase
+): boolean {
+  return (
+    dossier.postReleaseProcedure?.status === 'compraventa_confirmada' &&
+    dossier.postReleaseProcedure.addsToSellerStats === true
+  );
+}
+
+/**
+ * Migración controlada de expedientes históricos guardados en localStorage (v2 -> v3):
+ * Conserva íntegramente el historial, justificantes, facturas y devoluciones previas,
+ * completando los campos de integración y el modelo ampliado de 30 días sin perder datos.
+ */
+export function migrateLegacyAdjudicationCase(
+  raw: Partial<AdjudicationCase> | null | undefined
+): AdjudicationCase | null {
+  if (
+    !raw ||
+    typeof raw.id !== 'string' ||
+    typeof raw.auctionId !== 'string' ||
+    !raw.buyer?.uploadToken?.token ||
+    !raw.seller?.uploadToken?.token ||
+    !Array.isArray(raw.buyer.receiptUploads) ||
+    !Array.isArray(raw.seller.receiptUploads) ||
+    !Array.isArray(raw.adminNotifications) ||
+    !raw.vehicle ||
+    typeof raw.finalPrice !== 'number' ||
+    !Number.isFinite(raw.finalPrice) ||
+    raw.finalPrice <= 0
+  ) {
+    return null;
+  }
+
+  const awardedAt = raw.awardedAt ?? raw.createdAt ?? new Date().toISOString();
+  const vehicleId =
+    raw.vehicleId?.trim() ||
+    `VEH-${raw.auctionId.replace(/[^A-Za-z0-9_-]/g, '')}`;
+  const sellerId =
+    raw.sellerId?.trim() || `USR-SELL-${raw.seller.email.toLowerCase()}`;
+  const buyerId =
+    raw.buyerId?.trim() || `USR-BUY-${raw.buyer.email.toLowerCase()}`;
+  const lockedFinalPrice = roundEuro(raw.finalPrice);
+  const finalPriceIntegrityHash =
+    raw.finalPriceIntegrityHash ||
+    computeFinalPriceIntegrityHash({
+      auctionId: raw.auctionId,
+      vehicleId,
+      finalPrice: lockedFinalPrice,
+      awardedAt,
+    });
+
+  let migratedPostRelease: PostReleaseProcedure | null = null;
+  if (raw.postReleaseProcedure) {
+    const legacy = raw.postReleaseProcedure as Partial<PostReleaseProcedure>;
+    const base = buildInitialPostReleaseProcedure(
+      legacy.startedAt ?? raw.contactRelease?.releasedAt ?? awardedAt,
+      legacy.notes ??
+        'Plazo de 30 días naturales migrado de expediente histórico.'
+    );
+    const isLegacyConfirmed = legacy.status === 'compraventa_confirmada';
+    migratedPostRelease = {
+      ...base,
+      ...legacy,
+      baseNaturalDays: 30,
+      naturalDays: legacy.naturalDays ?? 30,
+      pausedAt: legacy.pausedAt ?? null,
+      accumulatedPausedMs: legacy.accumulatedPausedMs ?? 0,
+      buyerConfirmation: legacy.buyerConfirmation ?? {
+        confirmed: isLegacyConfirmed,
+        confirmedAt: isLegacyConfirmed ? legacy.startedAt ?? null : null,
+        confirmedBy: isLegacyConfirmed ? raw.buyer.fullName : null,
+      },
+      sellerConfirmation: legacy.sellerConfirmation ?? {
+        confirmed: isLegacyConfirmed,
+        confirmedAt: isLegacyConfirmed ? legacy.startedAt ?? null : null,
+        confirmedBy: isLegacyConfirmed ? raw.seller.fullName : null,
+      },
+      incidents: Array.isArray(legacy.incidents) ? legacy.incidents : [],
+      extension15Days: legacy.extension15Days ?? base.extension15Days,
+      warnings:
+        Array.isArray(legacy.warnings) && legacy.warnings.length > 0
+          ? legacy.warnings
+          : buildPostReleaseWarnings(
+              legacy.startedAt ?? base.startedAt,
+              legacy.deadlineAt ?? base.deadlineAt
+            ),
+      closedAt: legacy.closedAt ?? null,
+      closedReason: legacy.closedReason ?? null,
+      countsAsCompletedSale:
+        typeof legacy.countsAsCompletedSale === 'boolean'
+          ? legacy.countsAsCompletedSale
+          : isLegacyConfirmed,
+      addsToSellerStats:
+        typeof legacy.addsToSellerStats === 'boolean'
+          ? legacy.addsToSellerStats
+          : isLegacyConfirmed,
+    };
+  }
+
+  const migrated: AdjudicationCase = {
+    ...(raw as AdjudicationCase),
+    vehicleId,
+    sellerId,
+    buyerId,
+    reserveOutcome: raw.reserveOutcome ?? 'no_reserve',
+    finalAuctionState: 'closed_awarded',
+    finalPrice: lockedFinalPrice,
+    finalPriceLocked: true,
+    finalPriceIntegrityHash,
+    paymentDeadlineAt:
+      raw.paymentDeadlineAt || addHoursIso(awardedAt, PAYMENT_DEADLINE_HOURS),
+    postReleaseProcedure: migratedPostRelease,
+  };
+  migrated.status = computeCaseStatus(migrated);
+  return migrated;
 }
 
 export interface RegisterRefundInput {
@@ -1435,10 +2598,25 @@ export function registerRefundAndRectification(
   if (!Number.isFinite(input.amount) || input.amount <= 0) {
     return { ok: false, error: 'Introduce un importe de devolución válido.' };
   }
-  if (roundEuro(input.amount) > participant.invoice.amountTotal) {
+  const requestedAmount = roundEuro(input.amount);
+  const alreadyRefunded = roundEuro(
+    dossier.refunds
+      .filter((r) => r.role === input.role)
+      .reduce((acc, r) => acc + r.amount, 0)
+  );
+  const remainingRefundable = roundEuro(
+    participant.invoice.amountTotal - alreadyRefunded
+  );
+  if (remainingRefundable <= 0) {
     return {
       ok: false,
-      error: `El importe a devolver no puede superar la factura original (${formatEur(participant.invoice.amountTotal)}).`,
+      error: `La factura original ${participant.invoice.invoiceNumber} (${formatEur(participant.invoice.amountTotal)}) ya ha sido devuelta íntegramente (${formatEur(alreadyRefunded)}).`,
+    };
+  }
+  if (requestedAmount > remainingRefundable) {
+    return {
+      ok: false,
+      error: `El importe acumulado de devoluciones superaría la factura original (${formatEur(participant.invoice.amountTotal)}). Ya devuelto: ${formatEur(alreadyRefunded)} · Máximo disponible: ${formatEur(remainingRefundable)}.`,
     };
   }
   if (!input.refundBankReference.trim()) {
