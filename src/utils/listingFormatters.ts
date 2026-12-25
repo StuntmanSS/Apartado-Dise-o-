@@ -89,30 +89,82 @@ export function formatEnvironmentalLabel(value: string): string {
   return map[value] ?? (value || 'No aplica');
 }
 
+export function getCurrentYearMonth(now: Date = new Date()): string {
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  return `${year}-${month}`;
+}
+
+export function isItvDateExpired(
+  expiryDate?: string,
+  now: Date = new Date()
+): boolean {
+  if (!expiryDate) return false;
+  const trimmed = expiryDate.trim();
+  const match = /^(\d{4})-(\d{2})(?:-(\d{2}))?$/.exec(trimmed);
+  if (!match) return false;
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = match[3] ? Number(match[3]) : null;
+  if (month < 1 || month > 12) return false;
+
+  const currentYear = now.getFullYear();
+  const currentMonth = now.getMonth() + 1;
+  const currentDay = now.getDate();
+
+  if (year < currentYear) return true;
+  if (year > currentYear) return false;
+  if (month < currentMonth) return true;
+  if (month > currentMonth) return false;
+  if (day !== null && day < currentDay) return true;
+  return false;
+}
+
+export function resolveEffectiveItvStatus(
+  rawStatus: string,
+  expiryDate?: string,
+  now: Date = new Date()
+): string {
+  if (rawStatus === 'en_vigor' && isItvDateExpired(expiryDate, now)) {
+    return 'caducada';
+  }
+  return rawStatus;
+}
+
 export function formatItvStatus(value: string, expiryDate?: string): {
   label: string;
   tone: 'ok' | 'warn' | 'bad' | 'neutral';
 } {
-  if (value === 'en_vigor') {
+  const effective = resolveEffectiveItvStatus(value, expiryDate);
+
+  if (effective === 'en_vigor') {
     const dateLabel = expiryDate ? ` (hasta ${formatYearMonth(expiryDate)})` : '';
     return { label: `En vigor${dateLabel}`, tone: 'ok' };
   }
-  if (value === 'caducada') {
-    return { label: 'Caducada', tone: 'warn' };
+  if (effective === 'caducada') {
+    const expiredNote =
+      expiryDate && isItvDateExpired(expiryDate)
+        ? ` (vencida en ${formatYearMonth(expiryDate)})`
+        : '';
+    return { label: `Caducada${expiredNote}`, tone: 'warn' };
   }
-  if (value === 'desfavorable') {
+  if (effective === 'desfavorable') {
     return { label: 'Desfavorable', tone: 'bad' };
   }
-  if (value === 'sin_itv') {
+  if (effective === 'sin_itv') {
     return { label: 'Sin ITV', tone: 'warn' };
   }
-  if (value === 'exento') {
-    return { label: 'Exento / histórico', tone: 'neutral' };
+  if (effective === 'nunca') {
+    return { label: 'Nunca ha tenido ITV', tone: 'warn' };
   }
-  if (value === 'desconocido') {
+  if (effective === 'exento' || effective === 'exento_historico') {
+    return { label: 'Exento / histórico', tone: 'ok' };
+  }
+  if (effective === 'desconocido') {
     return { label: 'Desconocido', tone: 'neutral' };
   }
-  return { label: value || 'No indicado', tone: 'neutral' };
+  return { label: effective || 'No indicado', tone: 'neutral' };
 }
 
 export function formatYearMonth(raw: string): string {

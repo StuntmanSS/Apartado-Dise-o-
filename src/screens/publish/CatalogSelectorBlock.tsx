@@ -1,7 +1,5 @@
 import React from 'react';
-import { AlertCircle, CheckCircle2 } from 'lucide-react';
 import { PublishDraft } from '../../types';
-import { SHITBID_LOCAL_CATALOG } from '../../data/catalogData';
 import { FieldLabel, OptionGrid } from '../../components/publish/FormControls';
 
 interface CatalogSelectorBlockProps {
@@ -9,7 +7,6 @@ interface CatalogSelectorBlockProps {
   onUpdate: (patch: Partial<PublishDraft>) => void;
 }
 
-const MANUAL_SENTINEL = '__MANUAL__';
 const UNKNOWN_SENTINEL = 'Desconocido';
 const NA_SENTINEL = 'No aplica';
 
@@ -17,322 +14,34 @@ export const CatalogSelectorBlock: React.FC<CatalogSelectorBlockProps> = ({
   draft,
   onUpdate,
 }) => {
-  const yearNum = parseInt(draft.catalogYearFilter, 10);
-  const hasYearFilter = !Number.isNaN(yearNum) && yearNum >= 1900 && yearNum <= 2030;
-
-  // Ordenar verificados primero y alfabéticamente
-  const makes = [...SHITBID_LOCAL_CATALOG].sort((a, b) => {
-    const verDiff = Number(b.verified) - Number(a.verified);
-    return verDiff !== 0 ? verDiff : a.name.localeCompare(b.name, 'es');
-  });
-  const selectedMakeObj = !draft.makeIsManual
-    ? makes.find((m) => m.name === draft.make)
-    : undefined;
-
-  const availableModels = selectedMakeObj
-    ? selectedMakeObj.models
-        .filter((model) => {
-          if (!hasYearFilter) return true;
-          return model.generations.some(
-            (g) => g.yearStart - 1 <= yearNum && g.yearEnd + 1 >= yearNum
-          );
-        })
-        .sort((a, b) => a.name.localeCompare(b.name, 'es'))
-    : [];
-
-  const selectedModelObj =
-    selectedMakeObj && !draft.modelIsManual
-      ? selectedMakeObj.models.find((m) => m.name === draft.model)
-      : undefined;
-
-  const availableGenerations = selectedModelObj
-    ? selectedModelObj.generations.filter((g) => {
-        if (!hasYearFilter) return true;
-        return g.yearStart - 1 <= yearNum && g.yearEnd + 1 >= yearNum;
-      })
-    : [];
-
-  const selectedGenObj =
-    selectedModelObj && !draft.generationIsManual
-      ? selectedModelObj.generations.find((g) => g.name === draft.generation)
-      : undefined;
-
-  const availableVersions = selectedGenObj ? selectedGenObj.versions : [];
-  const selectedVersionObj =
-    selectedGenObj && !draft.versionIsManual
-      ? selectedGenObj.versions.find((v) => v.name === draft.version)
-      : undefined;
-
-  const availablePowertrains = selectedVersionObj ? selectedVersionObj.powertrains : [];
-
-  const hasAnyManualEntry =
-    draft.makeIsManual ||
-    draft.modelIsManual ||
-    draft.generationIsManual ||
-    draft.versionIsManual ||
-    draft.engineIsManual;
-
-  const handleMakeSelect = (val: string) => {
-    if (val === MANUAL_SENTINEL) {
-      onUpdate({
-        make: '',
-        makeIsManual: true,
-        model: '',
-        modelIsManual: true,
-        generation: '',
-        generationIsManual: true,
-        version: '',
-        versionIsManual: true,
-        engineName: '',
-        engineIsManual: true,
-      });
-      return;
-    }
-    onUpdate({
-      make: val,
-      makeIsManual: false,
-      model: '',
-      modelIsManual: false,
-      generation: '',
-      generationIsManual: false,
-      version: '',
-      versionIsManual: false,
-      engineName: '',
-      engineIsManual: false,
-    });
-  };
-
-  const handleModelSelect = (val: string) => {
-    if (val === MANUAL_SENTINEL) {
-      onUpdate({
-        model: '',
-        modelIsManual: true,
-        generation: '',
-        generationIsManual: true,
-        version: '',
-        versionIsManual: true,
-        engineName: '',
-        engineIsManual: true,
-      });
-      return;
-    }
-    onUpdate({
-      model: val,
-      modelIsManual: false,
-      generation: '',
-      generationIsManual: false,
-      version: '',
-      versionIsManual: false,
-      engineName: '',
-      engineIsManual: false,
-    });
-  };
-
-  const handleGenSelect = (val: string) => {
-    if (val === MANUAL_SENTINEL) {
-      onUpdate({
-        generation: '',
-        generationIsManual: true,
-        version: '',
-        versionIsManual: true,
-        engineName: '',
-        engineIsManual: true,
-      });
-      return;
-    }
-    onUpdate({
-      generation: val,
-      generationIsManual: false,
-      version: '',
-      versionIsManual: false,
-      engineName: '',
-      engineIsManual: false,
-    });
-  };
-
-  const handleVersionSelect = (val: string) => {
-    if (val === MANUAL_SENTINEL) {
-      onUpdate({
-        version: '',
-        versionIsManual: true,
-        engineName: '',
-        engineIsManual: true,
-      });
-      return;
-    }
-    onUpdate({
-      version: val,
-      versionIsManual: false,
-      engineName: '',
-      engineIsManual: false,
-    });
-  };
-
-  const handlePowertrainSelect = (val: string) => {
-    if (val === MANUAL_SENTINEL) {
-      onUpdate({ engineName: '', engineIsManual: true });
-      return;
-    }
-    if (val === UNKNOWN_SENTINEL) {
-      onUpdate({ engineName: UNKNOWN_SENTINEL, engineIsManual: false });
-      return;
-    }
-    const pt = availablePowertrains.find((p) => p.name === val);
-    if (pt) {
-      const allowedFuel =
-        draft.category === 'classic' &&
-        pt.fuelType !== 'gasolina' &&
-        pt.fuelType !== 'diesel'
-          ? ''
-          : pt.fuelType;
-      const allowedTransmission =
-        draft.category === 'classic' &&
-        pt.transmissionType !== 'manual' &&
-        pt.transmissionType !== 'automatic'
-          ? ''
-          : pt.transmissionType;
-      onUpdate({
-        engineName: pt.name,
-        engineIsManual: false,
-        engineCode: pt.engineCode,
-        displacementCc: pt.displacementCc,
-        powerHp: pt.powerHp,
-        powerKw: pt.powerKw,
-        transmissionType: allowedTransmission,
-        gearsCount: pt.gearsCount,
-        fuelType: allowedFuel,
-      });
-    } else {
-      onUpdate({ engineName: val, engineIsManual: false });
-    }
-  };
-
   return (
     <div className="space-y-4">
-      {/* Filtro orientativo de año para catálogo */}
-      <div className="rounded-xl bg-[#F4F7F9] p-3 border border-black/[0.05]">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="min-w-0">
-            <p className="text-xs font-extrabold text-[#111315]">
-              Catálogo propio SHITBID (simulado local)
-            </p>
-            <p className="text-[11px] text-[#5B636B]">
-              Selecciona paso a paso o elige «No aparece / Introducir manualmente» en cualquier nivel.
-            </p>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <label htmlFor="cat-year-filter" className="text-[11px] font-bold text-[#525A62]">
-              Filtrar por año:
-            </label>
-            <input
-              id="cat-year-filter"
-              type="number"
-              min={1900}
-              max={2027}
-              placeholder="Ej. 1998"
-              value={draft.catalogYearFilter}
-              onChange={(e) => onUpdate({ catalogYearFilter: e.target.value })}
-              className="w-24 h-8 px-2.5 rounded-lg bg-white border border-black/10 text-xs font-bold text-[#111315] focus:outline-none focus:ring-2 focus:ring-[#00B5C2]"
-            />
-            {draft.catalogYearFilter && (
-              <button
-                type="button"
-                onClick={() => onUpdate({ catalogYearFilter: '' })}
-                className="text-[11px] font-bold text-[#009AA6] hover:underline cursor-pointer"
-              >
-                Ver todos
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
-
       {/* 1. MARCA y 2. MODELO */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
         <div>
           <FieldLabel label="Marca" required />
-          {!draft.makeIsManual ? (
-            <select
-              value={draft.make}
-              onChange={(e) => handleMakeSelect(e.target.value)}
-              className="w-full h-11 px-3 rounded-xl bg-[#F6F8FA] border border-black/[0.09] text-sm font-semibold text-[#111315] focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#00B5C2]"
-            >
-              <option value="">Selecciona marca ({makes.length} en catálogo)...</option>
-              {makes.map((m) => (
-                <option key={m.id} value={m.name}>
-                  {m.name} {m.verified ? '✓' : ''}
-                </option>
-              ))}
-              <option value={MANUAL_SENTINEL}>
-                + No aparece / Introducir manualmente
-              </option>
-            </select>
-          ) : (
-            <div className="space-y-1.5">
-              <input
-                type="text"
-                value={draft.make}
-                onChange={(e) => onUpdate({ make: e.target.value })}
-                placeholder="Escribe la marca (ej. SEAT, Pegaso...)"
-                className="w-full h-11 px-3 rounded-xl bg-white border border-[#00B5C2] text-sm font-semibold text-[#111315] focus:outline-none focus:ring-2 focus:ring-[#00B5C2]"
-              />
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdate({ make: '', makeIsManual: false, modelIsManual: false })
-                }
-                className="text-[11px] font-bold text-[#009AA6] hover:underline cursor-pointer"
-              >
-                Volver a elegir del catálogo
-              </button>
-            </div>
-          )}
+          <input
+            type="text"
+            value={draft.make}
+            onChange={(e) =>
+              onUpdate({ make: e.target.value, makeIsManual: false })
+            }
+            placeholder="Ej. SEAT, Volkswagen, BMW, Ford..."
+            className="w-full h-11 px-3 rounded-xl bg-[#F6F8FA] border border-black/[0.09] text-sm font-semibold text-[#111315] focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#00B5C2]"
+          />
         </div>
 
         <div>
           <FieldLabel label="Modelo" required />
-          {!draft.modelIsManual && selectedMakeObj ? (
-            <select
-              value={draft.model}
-              onChange={(e) => handleModelSelect(e.target.value)}
-              className="w-full h-11 px-3 rounded-xl bg-[#F6F8FA] border border-black/[0.09] text-sm font-semibold text-[#111315] focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#00B5C2]"
-            >
-              <option value="">
-                {availableModels.length > 0
-                  ? `Selecciona modelo (${availableModels.length})...`
-                  : 'Sin modelos para ese año (elige manual o quita filtro)'}
-              </option>
-              {availableModels.map((mod) => (
-                <option key={mod.id} value={mod.name}>
-                  {mod.name} {mod.verified ? '✓' : ''}
-                </option>
-              ))}
-              <option value={MANUAL_SENTINEL}>
-                + No aparece / Introducir manualmente
-              </option>
-            </select>
-          ) : (
-            <div className="space-y-1.5">
-              <input
-                type="text"
-                value={draft.model}
-                onChange={(e) =>
-                  onUpdate({ model: e.target.value, modelIsManual: true })
-                }
-                placeholder="Escribe el modelo (ej. 131, Trans Am...)"
-                className="w-full h-11 px-3 rounded-xl bg-white border border-[#00B5C2] text-sm font-semibold text-[#111315] focus:outline-none focus:ring-2 focus:ring-[#00B5C2]"
-              />
-              {selectedMakeObj && (
-                <button
-                  type="button"
-                  onClick={() => onUpdate({ model: '', modelIsManual: false })}
-                  className="text-[11px] font-bold text-[#009AA6] hover:underline cursor-pointer"
-                >
-                  Volver a elegir del catálogo
-                </button>
-              )}
-            </div>
-          )}
+          <input
+            type="text"
+            value={draft.model}
+            onChange={(e) =>
+              onUpdate({ model: e.target.value, modelIsManual: false })
+            }
+            placeholder="Ej. 131, Golf, Focus, Megane, Camaro..."
+            className="w-full h-11 px-3 rounded-xl bg-[#F6F8FA] border border-black/[0.09] text-sm font-semibold text-[#111315] focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#00B5C2]"
+          />
         </div>
       </div>
 
@@ -341,92 +50,104 @@ export const CatalogSelectorBlock: React.FC<CatalogSelectorBlockProps> = ({
         <div>
           <FieldLabel
             label="Generación"
-            helper="Puedes marcar «Desconocido» o «No aplica» si no corresponde."
+            helper="Puedes marcar «Desc.» o «N/A» si no lo conoces o no aplica."
           />
-          {!draft.generationIsManual && selectedModelObj ? (
-            <select
+          <div className="flex gap-1.5">
+            <input
+              type="text"
               value={draft.generation}
-              onChange={(e) => handleGenSelect(e.target.value)}
-              className="w-full h-11 px-3 rounded-xl bg-[#F6F8FA] border border-black/[0.09] text-sm font-semibold text-[#111315] focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#00B5C2]"
+              onChange={(e) =>
+                onUpdate({
+                  generation: e.target.value,
+                  generationIsManual: false,
+                })
+              }
+              placeholder="Ej. E46, Supermirafiori, Mk4..."
+              className="flex-1 min-w-0 h-11 px-3 rounded-xl bg-[#F6F8FA] border border-black/[0.09] text-sm font-semibold text-[#111315] focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#00B5C2]"
+            />
+            <button
+              type="button"
+              onClick={() =>
+                onUpdate({
+                  generation: UNKNOWN_SENTINEL,
+                  generationIsManual: false,
+                })
+              }
+              className={`px-2.5 h-11 rounded-xl text-[11px] font-bold shrink-0 cursor-pointer ${
+                draft.generation === UNKNOWN_SENTINEL
+                  ? 'bg-[#D8F5F7] text-[#0B0C0E] border border-[#00B5C2]'
+                  : 'bg-[#EDF1F4] hover:bg-[#E1E7EC] text-[#3A434D]'
+              }`}
             >
-              <option value="">Selecciona generación...</option>
-              {availableGenerations.map((g) => (
-                <option key={g.id} value={g.name}>
-                  {g.name}
-                </option>
-              ))}
-              <option value={UNKNOWN_SENTINEL}>Desconocido</option>
-              <option value={NA_SENTINEL}>No aplica</option>
-              <option value={MANUAL_SENTINEL}>
-                + No aparece / Introducir manualmente
-              </option>
-            </select>
-          ) : (
-            <div className="flex gap-1.5">
-              <input
-                type="text"
-                value={draft.generation}
-                onChange={(e) =>
-                  onUpdate({ generation: e.target.value, generationIsManual: true })
-                }
-                placeholder="Ej. E46, Supermirafiori, Mk2..."
-                className="flex-1 h-11 px-3 rounded-xl bg-white border border-black/[0.12] text-sm font-semibold text-[#111315] focus:outline-none focus:ring-2 focus:ring-[#00B5C2]"
-              />
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdate({ generation: UNKNOWN_SENTINEL, generationIsManual: false })
-                }
-                className="px-2.5 h-11 rounded-xl bg-[#EDF1F4] hover:bg-[#E1E7EC] text-[11px] font-bold text-[#3A434D] shrink-0 cursor-pointer"
-              >
-                Desc.
-              </button>
-            </div>
-          )}
+              Desc.
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onUpdate({
+                  generation: NA_SENTINEL,
+                  generationIsManual: false,
+                })
+              }
+              className={`px-2.5 h-11 rounded-xl text-[11px] font-bold shrink-0 cursor-pointer ${
+                draft.generation === NA_SENTINEL
+                  ? 'bg-[#D8F5F7] text-[#0B0C0E] border border-[#00B5C2]'
+                  : 'bg-[#EDF1F4] hover:bg-[#E1E7EC] text-[#3A434D]'
+              }`}
+            >
+              N/A
+            </button>
+          </div>
         </div>
 
         <div>
-          <FieldLabel label="Versión / acabado" />
-          {!draft.versionIsManual && selectedGenObj ? (
-            <select
+          <FieldLabel
+            label="Versión / acabado"
+            helper="Puedes marcar «Desc.» o «N/A» si es estándar o no lo conoces."
+          />
+          <div className="flex gap-1.5">
+            <input
+              type="text"
               value={draft.version}
-              onChange={(e) => handleVersionSelect(e.target.value)}
-              className="w-full h-11 px-3 rounded-xl bg-[#F6F8FA] border border-black/[0.09] text-sm font-semibold text-[#111315] focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#00B5C2]"
+              onChange={(e) =>
+                onUpdate({ version: e.target.value, versionIsManual: false })
+              }
+              placeholder="Ej. GTI, 1600 TC, Ghia, Limited..."
+              className="flex-1 min-w-0 h-11 px-3 rounded-xl bg-[#F6F8FA] border border-black/[0.09] text-sm font-semibold text-[#111315] focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#00B5C2]"
+            />
+            <button
+              type="button"
+              onClick={() =>
+                onUpdate({
+                  version: UNKNOWN_SENTINEL,
+                  versionIsManual: false,
+                })
+              }
+              className={`px-2.5 h-11 rounded-xl text-[11px] font-bold shrink-0 cursor-pointer ${
+                draft.version === UNKNOWN_SENTINEL
+                  ? 'bg-[#D8F5F7] text-[#0B0C0E] border border-[#00B5C2]'
+                  : 'bg-[#EDF1F4] hover:bg-[#E1E7EC] text-[#3A434D]'
+              }`}
             >
-              <option value="">Selecciona versión...</option>
-              {availableVersions.map((v) => (
-                <option key={v.id} value={v.name}>
-                  {v.name}
-                </option>
-              ))}
-              <option value={UNKNOWN_SENTINEL}>Desconocido</option>
-              <option value={NA_SENTINEL}>No aplica / Estándar</option>
-              <option value={MANUAL_SENTINEL}>
-                + No aparece / Introducir manualmente
-              </option>
-            </select>
-          ) : (
-            <div className="flex gap-1.5">
-              <input
-                type="text"
-                value={draft.version}
-                onChange={(e) =>
-                  onUpdate({ version: e.target.value, versionIsManual: true })
-                }
-                placeholder="Ej. GTI, 1600 TC, Limited..."
-                className="flex-1 h-11 px-3 rounded-xl bg-white border border-black/[0.12] text-sm font-semibold text-[#111315] focus:outline-none focus:ring-2 focus:ring-[#00B5C2]"
-              />
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdate({ version: UNKNOWN_SENTINEL, versionIsManual: false })
-                }
-                className="px-2.5 h-11 rounded-xl bg-[#EDF1F4] hover:bg-[#E1E7EC] text-[11px] font-bold text-[#3A434D] shrink-0 cursor-pointer"
-              >
-                Desc.
-              </button>
-            </div>
-          )}
+              Desc.
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onUpdate({
+                  version: NA_SENTINEL,
+                  versionIsManual: false,
+                })
+              }
+              className={`px-2.5 h-11 rounded-xl text-[11px] font-bold shrink-0 cursor-pointer ${
+                draft.version === NA_SENTINEL
+                  ? 'bg-[#D8F5F7] text-[#0B0C0E] border border-[#00B5C2]'
+                  : 'bg-[#EDF1F4] hover:bg-[#E1E7EC] text-[#3A434D]'
+              }`}
+            >
+              N/A
+            </button>
+          </div>
         </div>
       </div>
 
@@ -436,53 +157,41 @@ export const CatalogSelectorBlock: React.FC<CatalogSelectorBlockProps> = ({
           <FieldLabel
             label="Motorización"
             required
-            helper="Al elegir del catálogo se autorrellenan los datos técnicos (editables)."
+            helper="Indica el motor del vehículo (o «Sin motor» si es proyecto)."
           />
-          {!draft.engineIsManual && selectedVersionObj ? (
-            <select
+          <div className="flex gap-1.5">
+            <input
+              type="text"
               value={draft.engineName}
-              onChange={(e) => handlePowertrainSelect(e.target.value)}
-              className="w-full h-11 px-3 rounded-xl bg-[#F6F8FA] border border-black/[0.09] text-sm font-semibold text-[#111315] focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#00B5C2]"
+              onChange={(e) =>
+                onUpdate({ engineName: e.target.value, engineIsManual: false })
+              }
+              placeholder="Ej. 2.0 16V 150 CV o Sin motor"
+              className="flex-1 min-w-0 h-11 px-3 rounded-xl bg-[#F6F8FA] border border-black/[0.09] text-sm font-semibold text-[#111315] focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#00B5C2]"
+            />
+            <button
+              type="button"
+              onClick={() =>
+                onUpdate({
+                  engineName: UNKNOWN_SENTINEL,
+                  engineIsManual: false,
+                })
+              }
+              className={`px-2.5 h-11 rounded-xl text-[11px] font-bold shrink-0 cursor-pointer ${
+                draft.engineName === UNKNOWN_SENTINEL
+                  ? 'bg-[#D8F5F7] text-[#0B0C0E] border border-[#00B5C2]'
+                  : 'bg-[#EDF1F4] hover:bg-[#E1E7EC] text-[#3A434D]'
+              }`}
             >
-              <option value="">Selecciona motorización...</option>
-              {availablePowertrains.map((pt) => (
-                <option key={pt.id} value={pt.name}>
-                  {pt.name} ({pt.displacementCc} cc · {pt.engineCode})
-                </option>
-              ))}
-              <option value={UNKNOWN_SENTINEL}>Desconocido</option>
-              <option value={MANUAL_SENTINEL}>
-                + No aparece / Introducir manualmente
-              </option>
-            </select>
-          ) : (
-            <div className="flex gap-1.5">
-              <input
-                type="text"
-                value={draft.engineName}
-                onChange={(e) =>
-                  onUpdate({ engineName: e.target.value, engineIsManual: true })
-                }
-                placeholder="Ej. 2.0 16V 150 CV o Sin motor"
-                className="flex-1 h-11 px-3 rounded-xl bg-white border border-black/[0.12] text-sm font-semibold text-[#111315] focus:outline-none focus:ring-2 focus:ring-[#00B5C2]"
-              />
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdate({ engineName: UNKNOWN_SENTINEL, engineIsManual: false })
-                }
-                className="px-2.5 h-11 rounded-xl bg-[#EDF1F4] hover:bg-[#E1E7EC] text-[11px] font-bold text-[#3A434D] shrink-0 cursor-pointer"
-              >
-                Desc.
-              </button>
-            </div>
-          )}
+              Desconocido
+            </button>
+          </div>
         </div>
 
         <div>
           <FieldLabel
             label="Código de motor"
-            helper="Opcional. Pulsa «Desc.» si no lo conoces."
+            helper="Opcional. Pulsa «Desconocido» si no lo conoces."
           />
           <div className="flex gap-1.5">
             <input
@@ -490,7 +199,7 @@ export const CatalogSelectorBlock: React.FC<CatalogSelectorBlockProps> = ({
               value={draft.engineCode}
               onChange={(e) => onUpdate({ engineCode: e.target.value })}
               placeholder="Ej. M54B30, EJ205, LS1..."
-              className="flex-1 h-11 px-3 rounded-xl bg-[#F6F8FA] border border-black/[0.09] text-sm font-semibold text-[#111315] focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#00B5C2]"
+              className="flex-1 min-w-0 h-11 px-3 rounded-xl bg-[#F6F8FA] border border-black/[0.09] text-sm font-semibold text-[#111315] focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#00B5C2]"
             />
             <button
               type="button"
@@ -506,21 +215,6 @@ export const CatalogSelectorBlock: React.FC<CatalogSelectorBlockProps> = ({
           </div>
         </div>
       </div>
-
-      {/* Aviso de entrada manual pendiente de revisión de catálogo */}
-      {hasAnyManualEntry ? (
-        <div className="rounded-xl bg-[#FEF3C7]/80 border border-[#F59E0B]/40 p-3 flex items-start gap-2.5">
-          <AlertCircle className="w-4 h-4 text-[#B45309] shrink-0 mt-0.5" />
-          <p className="text-xs text-[#78350F] leading-snug">
-            <strong className="font-extrabold">Pendiente de revisión del catálogo:</strong> Has introducido datos manualmente. Puedes continuar y publicar sin bloqueos; tu aportación quedará pendiente de validación interna antes de incorporarse al catálogo público.
-          </p>
-        </div>
-      ) : draft.engineName && draft.engineName !== UNKNOWN_SENTINEL ? (
-        <div className="rounded-xl bg-[#D8F5F7]/60 border border-[#00B5C2]/30 p-2.5 flex items-center gap-2 text-xs text-[#0B0C0E] font-semibold">
-          <CheckCircle2 className="w-4 h-4 text-[#009AA6] shrink-0" />
-          Registro verificado del catálogo local SHITBID · Puedes editar los datos técnicos abajo si tu unidad difiere.
-        </div>
-      ) : null}
 
       {/* Datos técnicos editables (cilindrada, potencia, cambio, combustible) */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
@@ -669,7 +363,7 @@ export const CatalogSelectorBlock: React.FC<CatalogSelectorBlockProps> = ({
               value={draft.manufactureYear}
               onChange={(e) => onUpdate({ manufactureYear: e.target.value })}
               placeholder="Ej. 1993"
-              className="flex-1 h-11 px-3 rounded-xl bg-[#F6F8FA] border border-black/[0.09] text-sm font-semibold text-[#111315] focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#00B5C2]"
+              className="flex-1 min-w-0 h-11 px-3 rounded-xl bg-[#F6F8FA] border border-black/[0.09] text-sm font-semibold text-[#111315] focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#00B5C2]"
             />
             <button
               type="button"
@@ -695,13 +389,17 @@ export const CatalogSelectorBlock: React.FC<CatalogSelectorBlockProps> = ({
             <input
               type="text"
               value={draft.firstRegistrationYear}
-              onChange={(e) => onUpdate({ firstRegistrationYear: e.target.value })}
+              onChange={(e) =>
+                onUpdate({ firstRegistrationYear: e.target.value })
+              }
               placeholder="Ej. 1994"
-              className="flex-1 h-11 px-3 rounded-xl bg-[#F6F8FA] border border-black/[0.09] text-sm font-semibold text-[#111315] focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#00B5C2]"
+              className="flex-1 min-w-0 h-11 px-3 rounded-xl bg-[#F6F8FA] border border-black/[0.09] text-sm font-semibold text-[#111315] focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#00B5C2]"
             />
             <button
               type="button"
-              onClick={() => onUpdate({ firstRegistrationYear: UNKNOWN_SENTINEL })}
+              onClick={() =>
+                onUpdate({ firstRegistrationYear: UNKNOWN_SENTINEL })
+              }
               className={`px-2.5 h-11 rounded-xl text-[11px] font-bold shrink-0 cursor-pointer ${
                 draft.firstRegistrationYear === UNKNOWN_SENTINEL
                   ? 'bg-[#D8F5F7] text-[#0B0C0E] border border-[#00B5C2]'
@@ -738,7 +436,7 @@ export const CatalogSelectorBlock: React.FC<CatalogSelectorBlockProps> = ({
               value={draft.originCountry}
               onChange={(e) => onUpdate({ originCountry: e.target.value })}
               placeholder="Ej. Alemania, Estados Unidos, Japón, Italia..."
-              className="flex-1 h-11 px-3 rounded-xl bg-[#F6F8FA] border border-black/[0.09] text-sm font-semibold text-[#111315] focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#00B5C2]"
+              className="flex-1 min-w-0 h-11 px-3 rounded-xl bg-[#F6F8FA] border border-black/[0.09] text-sm font-semibold text-[#111315] focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#00B5C2]"
             />
             <button
               type="button"

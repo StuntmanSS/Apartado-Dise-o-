@@ -1,6 +1,11 @@
 import React, { useState } from 'react';
 import { PublishDraft } from '../../types';
 import { FieldEvaluation } from '../../utils/publishScoring';
+import {
+  formatYearMonth,
+  getCurrentYearMonth,
+  isItvDateExpired,
+} from '../../utils/listingFormatters';
 import { AccordionSection } from '../../components/publish/AccordionSection';
 import {
   FieldLabel,
@@ -46,9 +51,9 @@ export const Step1VehicleData: React.FC<Step1VehicleDataProps> = ({
 
   return (
     <div className="space-y-3">
-      {/* 4.1 & 4.2 Identificación y Catálogo */}
+      {/* 4.1 & 4.2 Identificación del vehículo */}
       <AccordionSection
-        title="1. Identificación y catálogo del vehículo"
+        title="1. Identificación del vehículo"
         subtitle="Marca, modelo, generación, versión, motorización, años y procedencia"
         isOpen={!!openSections.identificacion}
         onToggle={() => toggle('identificacion')}
@@ -362,14 +367,29 @@ export const Step1VehicleData: React.FC<Step1VehicleDataProps> = ({
               ]}
             />
             {draft.itvStatus === 'en_vigor' && (
-              <div>
+              <div className="space-y-2">
                 <FieldLabel label="Fecha de vencimiento ITV (opcional)" />
                 <input
                   type="month"
+                  min={getCurrentYearMonth()}
                   value={draft.itvExpiryDate}
                   onChange={(e) => onUpdate({ itvExpiryDate: e.target.value })}
                   className="w-full sm:w-56 h-11 px-3 rounded-xl bg-[#F6F8FA] border border-black/[0.09] text-sm font-semibold"
                 />
+                {isItvDateExpired(draft.itvExpiryDate) && (
+                  <div className="rounded-xl bg-[#FFF7ED] border border-[#FDBA74] px-3 py-2.5 text-xs text-[#9A3412] flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold leading-snug">
+                      La fecha elegida ({formatYearMonth(draft.itvExpiryDate)}) ya ha vencido según el calendario actual y se mostrará como <strong>Caducada</strong>.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onUpdate({ itvStatus: 'caducada' })}
+                      className="px-2.5 py-1 rounded-lg bg-[#F97316] hover:bg-[#EA580C] text-white text-[11px] font-extrabold cursor-pointer shrink-0"
+                    >
+                      Cambiar a caducada
+                    </button>
+                  </div>
+                )}
               </div>
             )}
             <OptionGrid

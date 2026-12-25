@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AdminSubmission,
   DemoUser,
@@ -14,7 +14,27 @@ import {
   VERACITY_TEXT_VERSION,
 } from './data/catalogData';
 import { computeVeracityDigest } from './utils/publishScoring';
+import {
+  buildPrivatePricingDossier,
+  calculateStartingPrice,
+  lockPricingDossierOnActivation,
+  parsePositiveEuroAmount,
+  sanitizeVehicleForPublicView,
+} from './utils/auctionPricing';
+import {
+  clearSellerIntroRecord,
+  getResumeSellerIntroStep,
+  markSellerIntroCompleted,
+  saveSellerIntroStep,
+  SellerIntroStep,
+  shouldShowSellerIntro,
+} from './utils/sellerIntroStorage';
 import { TopHeader } from './components/TopHeader';
+import {
+  countActiveHomeFilters,
+  DEFAULT_HOME_FILTERS,
+  HomeFiltersState,
+} from './components/HomeFiltersSheet';
 import { DemoSessionBar } from './components/DemoSessionBar';
 import { BottomNav, NavTabId } from './components/BottomNav';
 import { LoginPromptModal } from './components/LoginPromptModal';
@@ -28,14 +48,20 @@ import { ProfileScreen } from './screens/ProfileScreen';
 import { LoginScreen } from './screens/LoginScreen';
 import { PendingScreen } from './screens/PendingScreen';
 import { CategorySelectionScreen } from './screens/publish/CategorySelectionScreen';
+import { SellerIntroScreen } from './screens/publish/SellerIntroScreen';
 import { PublishWizardScreen } from './screens/publish/PublishWizardScreen';
 import { PublishSubmittedScreen } from './screens/publish/PublishSubmittedScreen';
 import { AdminReviewScreen } from './screens/AdminReviewScreen';
+import { AdminAdjudicationScreen } from './screens/AdminAdjudicationScreen';
+import { ReceiptUploadPortalScreen } from './screens/ReceiptUploadPortalScreen';
+import { AdjudicationCase } from './types/adjudication';
+import { createInitialSeat131AdjudicationCase } from './data/adjudicationSeed';
 
 const STORAGE_USER_KEY = 'shitbid_proto_user_v1';
 const STORAGE_FAVORITES_KEY = 'shitbid_proto_favorites_v1';
 const STORAGE_DRAFT_KEY = 'shitbid_proto_draft_v1';
 const STORAGE_SUBMISSIONS_KEY = 'shitbid_proto_submissions_v1';
+const STORAGE_ADJUDICATION_KEY = 'shitbid_proto_adjudication_v2';
 
 const DEFAULT_DEMO_USER: DemoUser = {
   email: 'usuario.demo@shitbid.es',
@@ -48,6 +74,7 @@ const PRIVATE_SCREENS: ScreenId[] = [
   'favorites',
   'publish',
   'publish-category',
+  'publish-intro',
   'publish-wizard',
   'publish-submitted',
   'bids',
@@ -105,7 +132,12 @@ function loadStoredDraft(): PublishDraft | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as PublishDraft;
     if (parsed && typeof parsed.id === 'string') {
-      return parsed;
+      const parsedExpected = parsePositiveEuroAmount(parsed.expectedPrice);
+      return {
+        ...parsed,
+        calculatedStartingPrice:
+          parsedExpected !== null ? calculateStartingPrice(parsedExpected) : null,
+      };
     }
     return null;
   } catch {
@@ -140,6 +172,28 @@ function hasSubstantialDraftData(draft: PublishDraft | null): boolean {
   );
 }
 
+function loadStoredAdjudicationCase(): AdjudicationCase {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_ADJUDICATION_KEY);
+    if (!raw) return createInitialSeat131AdjudicationCase();
+    const parsed = JSON.parse(raw) as AdjudicationCase;
+    if (
+      parsed &&
+      typeof parsed.id === 'string' &&
+      parsed.buyer?.uploadToken?.token &&
+      parsed.seller?.uploadToken?.token &&
+      Array.isArray(parsed.buyer?.receiptUploads) &&
+      Array.isArray(parsed.seller?.receiptUploads) &&
+      Array.isArray(parsed.adminNotifications)
+    ) {
+      return parsed;
+    }
+    return createInitialSeat131AdjudicationCase();
+  } catch {
+    return createInitialSeat131AdjudicationCase();
+  }
+}
+
 export default function App() {
   const [user, setUser] = useState<DemoUser | null>(() => loadStoredUser());
   const [favoriteIds, setFavoriteIds] = useState<string[]>(() =>
@@ -151,16 +205,39 @@ export default function App() {
   const [submissions, setSubmissions] = useState<AdminSubmission[]>(() =>
     loadStoredSubmissions()
   );
+  const [adjudicationCase, setAdjudicationCase] = useState<AdjudicationCase>(
+    () => loadStoredAdjudicationCase()
+  );
+  const [activeReceiptToken, setActiveReceiptToken] = useState<string | null>(
+    null
+  );
   const [editingSubmissionId, setEditingSubmissionId] = useState<string | null>(
     null
   );
   const [lastSubmittedId, setLastSubmittedId] = useState<string | null>(null);
 
-  const [activeScreen, setActiveScreen] = useState<ScreenId>('home');
+  const initialSharedVehicleId = (() => {
+    try {
+      const param = new URLSearchParams(window.location.search).get('vehiculo');
+      if (param && INITIAL_VEHICLES.some((v) => v.id === param)) {
+        return param;
+      }
+    } catch {
+      // Ignorar si no hay acceso a location.search
+    }
+    return null;
+  })();
+
+  const [activeScreen, setActiveScreen] = useState<ScreenId>(
+    initialSharedVehicleId ? 'vehicle-detail' : 'home'
+  );
   const [previousScreen, setPreviousScreen] = useState<ScreenId>('home');
   const [searchQuery, setSearchQuery] = useState('');
+  const [homeFilters, setHomeFilters] =
+    useState<HomeFiltersState>(DEFAULT_HOME_FILTERS);
+  const [isFiltersOpen, setIsFiltersOpen] = useState(false);
   const [selectedVehicleId, setSelectedVehicleId] = useState<string>(
-    INITIAL_VEHICLES[0].id
+    initialSharedVehicleId ?? INITIAL_VEHICLES[0].id
   );
 
   const [authModalReason, setAuthModalReason] = useState<string | null>(null);
@@ -197,6 +274,24 @@ export default function App() {
 
     return () => window.clearInterval(interval);
   }, []);
+
+  // Sincronizar enlace directo ?vehiculo=<id> al abrir o salir de una ficha
+  useEffect(() => {
+    try {
+      const url = new URL(window.location.href);
+      if (activeScreen === 'vehicle-detail' && selectedVehicleId) {
+        if (url.searchParams.get('vehiculo') !== selectedVehicleId) {
+          url.searchParams.set('vehiculo', selectedVehicleId);
+          window.history.replaceState({}, '', url.toString());
+        }
+      } else if (url.searchParams.has('vehiculo')) {
+        url.searchParams.delete('vehiculo');
+        window.history.replaceState({}, '', url.toString());
+      }
+    } catch {
+      // Ignorar errores de historial en entornos restringidos
+    }
+  }, [activeScreen, selectedVehicleId]);
 
   // Persistencia local simulada para usuario
   useEffect(() => {
@@ -251,6 +346,18 @@ export default function App() {
     }
   }, [submissions]);
 
+  // Persistencia local simulada para gestión de adjudicación
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        STORAGE_ADJUDICATION_KEY,
+        JSON.stringify(adjudicationCase)
+      );
+    } catch {
+      // Ignorar límite de cuota
+    }
+  }, [adjudicationCase]);
+
   const navigateTo = (target: ScreenId) => {
     setPreviousScreen(activeScreen);
     setActiveScreen(target);
@@ -284,7 +391,11 @@ export default function App() {
     }
 
     if (publishDraft.category) {
-      navigateTo('publish-wizard');
+      const needsIntro = shouldShowSellerIntro(publishDraft, {
+        isEditingExistingSubmission: editingSubmissionId !== null,
+        hasSubstantialData: hasSubstantialDraftData(publishDraft),
+      });
+      navigateTo(needsIntro ? 'publish-intro' : 'publish-wizard');
     } else {
       navigateTo('publish-category');
     }
@@ -360,6 +471,7 @@ export default function App() {
     if (tab === 'publish') {
       if (
         activeScreen === 'publish-category' ||
+        activeScreen === 'publish-intro' ||
         activeScreen === 'publish-wizard'
       ) {
         return;
@@ -456,7 +568,9 @@ export default function App() {
 
     if (
       status !== 'verified' &&
-      (activeScreen === 'publish-category' || activeScreen === 'publish-wizard')
+      (activeScreen === 'publish-category' ||
+        activeScreen === 'publish-intro' ||
+        activeScreen === 'publish-wizard')
     ) {
       setActiveScreen('profile');
       setShowVerificationGate(true);
@@ -481,6 +595,21 @@ export default function App() {
         ...patch,
         updatedAt: new Date().toISOString(),
       };
+
+      // Cálculo autoritativo del precio de salida (20 % uniforme, nunca editable manualmente)
+      const parsedExpected = parsePositiveEuroAmount(merged.expectedPrice);
+      merged.calculatedStartingPrice =
+        parsedExpected !== null ? calculateStartingPrice(parsedExpected) : null;
+
+      if (merged.reserveChoice === 'with_reserve') {
+        merged.hasReservePrice = true;
+        merged.noReserveAccepted = false;
+        merged.noReserveAcceptedAt = null;
+      } else if (merged.reserveChoice === 'without_reserve') {
+        merged.hasReservePrice = false;
+        merged.reservePrice = '';
+      }
+
       const nextDigest = computeVeracityDigest(merged);
 
       const isSubstantialEdit =
@@ -525,7 +654,46 @@ export default function App() {
 
   const handleContinueFromCategory = () => {
     if (!publishDraft?.category) return;
-    handleUpdateDraft({ currentStep: 1 });
+
+    const needsIntro = shouldShowSellerIntro(publishDraft, {
+      isEditingExistingSubmission: editingSubmissionId !== null,
+      hasSubstantialData: hasSubstantialDraftData(publishDraft),
+    });
+
+    if (needsIntro) {
+      const resumeStep = getResumeSellerIntroStep(publishDraft);
+      saveSellerIntroStep(publishDraft.id, resumeStep);
+      handleUpdateDraft({
+        sellerIntroCompleted: false,
+        sellerIntroStep: resumeStep,
+      });
+      navigateTo('publish-intro');
+      return;
+    }
+
+    handleUpdateDraft({ currentStep: publishDraft.currentStep || 1 });
+    navigateTo('publish-wizard');
+  };
+
+  const handleSellerIntroStepChange = (step: SellerIntroStep) => {
+    if (!publishDraft) return;
+    saveSellerIntroStep(publishDraft.id, step);
+    handleUpdateDraft({ sellerIntroStep: step });
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  };
+
+  const handleSellerIntroBackToCategory = () => {
+    navigateTo('publish-category');
+  };
+
+  const handleCompleteSellerIntro = () => {
+    if (!publishDraft || activeScreen !== 'publish-intro') return;
+    markSellerIntroCompleted(publishDraft.id);
+    handleUpdateDraft({
+      sellerIntroCompleted: true,
+      sellerIntroStep: 4,
+      currentStep: publishDraft.currentStep || 1,
+    });
     navigateTo('publish-wizard');
   };
 
@@ -548,9 +716,25 @@ export default function App() {
     if (!publishDraft || !user || !publishDraft.veracityAccepted) return;
 
     const now = new Date().toISOString();
-    const finalDigest = computeVeracityDigest(publishDraft);
+    // Validación en capa de confianza del 20 % automático, reserva privada y aceptación sin reserva
+    const pricingResult = buildPrivatePricingDossier({
+      draft: publishDraft,
+      sellerEmail: user.email,
+      clientStartingPrice: publishDraft.calculatedStartingPrice,
+      nowIso: now,
+    });
+    if (!pricingResult.ok) return;
+
+    const finalDigest = computeVeracityDigest({
+      ...publishDraft,
+      calculatedStartingPrice: pricingResult.dossier.startingPrice,
+    });
     const finalizedDraft: PublishDraft = {
       ...publishDraft,
+      calculatedStartingPrice: pricingResult.dossier.startingPrice,
+      hasReservePrice: pricingResult.dossier.hasReservePrice,
+      sellerIntroCompleted: true,
+      sellerIntroStep: 4,
       updatedAt: now,
       veracityAcceptedAt: publishDraft.veracityAcceptedAt ?? now,
       veracityTextVersion: VERACITY_TEXT_VERSION,
@@ -560,6 +744,7 @@ export default function App() {
 
     const existingId = editingSubmissionId;
     const submissionId = existingId ?? finalizedDraft.id;
+    markSellerIntroCompleted(submissionId);
 
     const newVeracityRecord = {
       userEmail: user.email,
@@ -575,6 +760,7 @@ export default function App() {
             ? {
                 ...item,
                 draft: finalizedDraft,
+                pricingDossier: pricingResult.dossier,
                 status: 'pending',
                 submittedAt: now,
                 correctionReason: '',
@@ -584,21 +770,10 @@ export default function App() {
         )
       );
     } else {
-      const manualItems: string[] = [];
-      if (finalizedDraft.makeIsManual && finalizedDraft.make)
-        manualItems.push(`Marca: ${finalizedDraft.make}`);
-      if (finalizedDraft.modelIsManual && finalizedDraft.model)
-        manualItems.push(`Modelo: ${finalizedDraft.model}`);
-      if (finalizedDraft.generationIsManual && finalizedDraft.generation)
-        manualItems.push(`Generación: ${finalizedDraft.generation}`);
-      if (finalizedDraft.versionIsManual && finalizedDraft.version)
-        manualItems.push(`Versión: ${finalizedDraft.version}`);
-      if (finalizedDraft.engineIsManual && finalizedDraft.engineName)
-        manualItems.push(`Motor: ${finalizedDraft.engineName}`);
-
       const newSubmission: AdminSubmission = {
         id: submissionId,
         draft: finalizedDraft,
+        pricingDossier: pricingResult.dossier,
         status: 'pending',
         submittedByEmail: user.email,
         submittedByName: user.displayName,
@@ -621,10 +796,7 @@ export default function App() {
           },
           {
             id: 'chk-catalog',
-            label:
-              manualItems.length > 0
-                ? `Validación manual en catálogo (${manualItems.join(', ')})`
-                : 'Datos técnicos consistentes con catálogo',
+            label: 'Revisión de datos de identificación del vehículo',
             source: 'comprobado_shitbid',
             checked: false,
           },
@@ -645,7 +817,26 @@ export default function App() {
     patch: Partial<AdminSubmission>
   ) => {
     setSubmissions((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, ...patch } : item))
+      prev.map((item) => {
+        if (item.id !== id) return item;
+        const nextItem: AdminSubmission = { ...item, ...patch };
+        if (patch.status === 'approved') {
+          let dossier = nextItem.pricingDossier;
+          if (!dossier) {
+            const built = buildPrivatePricingDossier({
+              draft: nextItem.draft,
+              sellerEmail: nextItem.submittedByEmail,
+            });
+            if (built.ok) {
+              dossier = built.dossier;
+            }
+          }
+          if (dossier) {
+            nextItem.pricingDossier = lockPricingDossierOnActivation(dossier);
+          }
+        }
+        return nextItem;
+      })
     );
   };
 
@@ -654,9 +845,12 @@ export default function App() {
       setUser(DEFAULT_DEMO_USER);
     }
 
+    markSellerIntroCompleted(submission.draft.id);
     setEditingSubmissionId(submission.id);
     setPublishDraft({
       ...submission.draft,
+      sellerIntroCompleted: true,
+      sellerIntroStep: 4,
       currentStep: 1,
       veracityAccepted: false,
       veracityAcceptedAt: null,
@@ -668,9 +862,15 @@ export default function App() {
     navigateTo('publish-wizard');
   };
 
+  // Proyección pública sanitizada: ningún dato privado (precio deseado ni reserva) llega a vistas de compradores
+  const publicVehicles = useMemo(
+    () => INITIAL_VEHICLES.map(sanitizeVehicleForPublicView),
+    []
+  );
+
   const selectedVehicle =
-    INITIAL_VEHICLES.find((v) => v.id === selectedVehicleId) ??
-    INITIAL_VEHICLES[0];
+    publicVehicles.find((v) => v.id === selectedVehicleId) ??
+    publicVehicles[0];
 
   const visibleFavorites = isAuthenticated ? favoriteIds : [];
   const lastSubmission =
@@ -719,6 +919,15 @@ export default function App() {
             navigateTo('login');
           }
         }}
+        showFilterButton={activeScreen === 'home' || activeScreen === 'search'}
+        activeFilterCount={countActiveHomeFilters(homeFilters)}
+        onOpenFilters={() => {
+          if (activeScreen !== 'home') {
+            setSearchQuery('');
+            setActiveScreen('home');
+          }
+          setIsFiltersOpen(true);
+        }}
       />
 
       <DemoSessionBar
@@ -726,21 +935,32 @@ export default function App() {
         verificationStatus={user?.verificationStatus ?? 'unverified'}
         adminPendingCount={adminPendingCount}
         isAdminActive={activeScreen === 'admin-review'}
+        isAdjudicationActive={activeScreen === 'admin-adjudications'}
         onSwitchMode={handleSwitchDemoMode}
         onChangeVerification={handleChangeVerification}
         onOpenAdminReview={() => navigateTo('admin-review')}
+        onOpenAdjudications={() => navigateTo('admin-adjudications')}
       />
 
       <main
         className={`flex-1 w-full ${
-          activeScreen === 'vehicle-detail' ? 'max-w-6xl' : 'max-w-5xl'
-        } mx-auto px-2.5 sm:px-6 pb-24`}
+          activeScreen === 'vehicle-detail' ||
+          activeScreen === 'admin-adjudications'
+            ? 'max-w-6xl'
+            : 'max-w-5xl'
+        } mx-auto px-2.5 sm:px-6 pb-[calc(6.25rem+env(safe-area-inset-bottom))]`}
       >
         {activeScreen === 'home' && (
           <HomeScreen
-            vehicles={INITIAL_VEHICLES}
+            vehicles={publicVehicles}
             remainingByVehicle={remainingByVehicle}
             favoriteIds={visibleFavorites}
+            filters={homeFilters}
+            isFiltersOpen={isFiltersOpen}
+            onOpenFilters={() => setIsFiltersOpen(true)}
+            onCloseFilters={() => setIsFiltersOpen(false)}
+            onApplyFilters={setHomeFilters}
+            onClearFilters={() => setHomeFilters(DEFAULT_HOME_FILTERS)}
             onToggleFavorite={handleToggleFavorite}
             onOpenVehicle={handleOpenVehicle}
           />
@@ -748,7 +968,7 @@ export default function App() {
 
         {activeScreen === 'favorites' && isAuthenticated && (
           <FavoritesScreen
-            vehicles={INITIAL_VEHICLES}
+            vehicles={publicVehicles}
             remainingByVehicle={remainingByVehicle}
             favoriteIds={visibleFavorites}
             onToggleFavorite={handleToggleFavorite}
@@ -761,7 +981,7 @@ export default function App() {
           <SearchScreen
             query={searchQuery}
             onQueryChange={setSearchQuery}
-            vehicles={INITIAL_VEHICLES}
+            vehicles={publicVehicles}
             remainingByVehicle={remainingByVehicle}
             onSelectVehicle={handleOpenVehicle}
           />
@@ -801,6 +1021,21 @@ export default function App() {
           />
         )}
 
+        {activeScreen === 'publish-intro' &&
+          isAuthenticated &&
+          user &&
+          publishDraft &&
+          publishDraft.category && (
+            <SellerIntroScreen
+              draftId={publishDraft.id}
+              category={publishDraft.category}
+              currentStep={getResumeSellerIntroStep(publishDraft)}
+              onStepChange={handleSellerIntroStepChange}
+              onBackToCategory={handleSellerIntroBackToCategory}
+              onComplete={handleCompleteSellerIntro}
+            />
+          )}
+
         {activeScreen === 'publish-wizard' &&
           isAuthenticated &&
           user &&
@@ -829,7 +1064,35 @@ export default function App() {
             submissions={submissions}
             onUpdateSubmission={handleUpdateSubmission}
             onOpenSellerCorrection={handleOpenSellerCorrection}
+            onOpenAdjudications={() => navigateTo('admin-adjudications')}
             onBackHome={goHome}
+          />
+        )}
+
+        {activeScreen === 'admin-adjudications' && (
+          <AdminAdjudicationScreen
+            dossier={adjudicationCase}
+            adminName="Admin SHITBID (Demo)"
+            adminPendingReviewCount={adminPendingCount}
+            onUpdateDossier={setAdjudicationCase}
+            onResetSimulation={() =>
+              setAdjudicationCase(createInitialSeat131AdjudicationCase())
+            }
+            onOpenReceiptPortal={(token) => {
+              setActiveReceiptToken(token);
+              navigateTo('receipt-upload-portal');
+            }}
+            onOpenAdminReview={() => navigateTo('admin-review')}
+            onBackHome={goHome}
+          />
+        )}
+
+        {activeScreen === 'receipt-upload-portal' && (
+          <ReceiptUploadPortalScreen
+            dossier={adjudicationCase}
+            token={activeReceiptToken ?? ''}
+            onUpdateDossier={setAdjudicationCase}
+            onBackToAdmin={() => navigateTo('admin-adjudications')}
           />
         )}
 
@@ -850,12 +1113,19 @@ export default function App() {
                 return;
               }
               if (publishDraft?.category) {
-                navigateTo('publish-wizard');
+                const needsIntro = shouldShowSellerIntro(publishDraft, {
+                  isEditingExistingSubmission: editingSubmissionId !== null,
+                  hasSubstantialData: hasSubstantialDraftData(publishDraft),
+                });
+                navigateTo(needsIntro ? 'publish-intro' : 'publish-wizard');
               } else {
                 navigateTo('publish-category');
               }
             }}
             onDiscardDraft={() => {
+              if (publishDraft) {
+                clearSellerIntroRecord(publishDraft.id);
+              }
               setPublishDraft(null);
               setEditingSubmissionId(null);
             }}

@@ -108,6 +108,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
       return (
         activeScreen === 'publish' ||
         activeScreen === 'publish-category' ||
+        activeScreen === 'publish-intro' ||
         activeScreen === 'publish-wizard' ||
         activeScreen === 'publish-submitted'
       );
@@ -115,167 +116,103 @@ export const BottomNav: React.FC<BottomNavProps> = ({
     return activeScreen === tab;
   };
 
+  const sideTabs: {
+    id: Exclude<NavTabId, 'publish'>;
+    label: string;
+    icon: React.FC<{ className?: string; strokeWidth?: number }>;
+  }[] = [
+    { id: 'home', label: 'Inicio', icon: Home },
+    { id: 'favorites', label: 'Favoritos', icon: Heart },
+    { id: 'bids', label: 'Mis pujas', icon: Gavel },
+    { id: 'profile', label: 'Perfil', icon: User },
+  ];
+
+  const renderSideTab = (tab: (typeof sideTabs)[number]) => {
+    const Icon = tab.icon;
+    const active = isTabActive(tab.id);
+    return (
+      <button
+        key={tab.id}
+        type="button"
+        onClick={() => onSelectTab(tab.id)}
+        aria-current={active ? 'page' : undefined}
+        className={`relative flex flex-col items-center justify-center h-[44px] mx-0.5 rounded-full transition-colors duration-150 cursor-pointer active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00B5C2] ${
+          active
+            ? 'bg-[#00B5C2]/[0.12] text-[#009AA6]'
+            : 'text-[#3F4852] hover:text-[#111315] hover:bg-black/[0.035]'
+        }`}
+      >
+        <Icon
+          className={`w-[18px] h-[18px] transition-colors ${
+            active
+              ? tab.id === 'home' || tab.id === 'favorites'
+                ? 'text-[#00B5C2] fill-[#00B5C2]/20'
+                : 'text-[#00B5C2]'
+              : 'text-[#3F4852]'
+          }`}
+          strokeWidth={active ? 2.4 : 2}
+        />
+        <span
+          className={`text-[10px] mt-0.5 leading-none tracking-[-0.01em] whitespace-nowrap ${
+            active
+              ? 'font-extrabold text-[#009AA6]'
+              : 'font-semibold text-[#3F4852]'
+          }`}
+        >
+          {tab.label}
+        </span>
+      </button>
+    );
+  };
+
+  const publishActive = isTabActive('publish');
+
   return (
     <nav
       aria-label="Navegación principal"
-      className="fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-black/[0.08] shadow-[0_-4px_16px_rgba(15,23,42,0.06)] pb-safe"
+      className="fixed inset-x-0 bottom-0 z-40 pointer-events-none px-3.5 sm:px-4 pb-[max(0.75rem,calc(env(safe-area-inset-bottom)+0.45rem))]"
     >
-      <div className="max-w-2xl mx-auto grid grid-cols-5 items-end h-[64px] px-1">
+      <div className="nav-glass-capsule pointer-events-auto mx-auto w-full max-w-[450px] h-[54px] sm:h-[56px] px-1.5 sm:px-2 rounded-full grid grid-cols-5 items-center">
         {/* 1. Inicio */}
-        <button
-          type="button"
-          onClick={() => onSelectTab('home')}
-          aria-current={isTabActive('home') ? 'page' : undefined}
-          className="relative flex flex-col items-center justify-end h-full pb-1.5 pt-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#00B5C2]"
-        >
-          <Home
-            className={`w-[23px] h-[23px] transition-colors ${
-              isTabActive('home')
-                ? 'text-[#00B5C2] fill-[#00B5C2]'
-                : 'text-[#4B5560]'
-            }`}
-            strokeWidth={2.1}
-          />
-          <span
-            className={`text-[10.5px] mt-0.5 leading-tight whitespace-nowrap ${
-              isTabActive('home')
-                ? 'font-extrabold text-[#00A8B5]'
-                : 'font-semibold text-[#4B5560]'
-            }`}
-          >
-            Inicio
-          </span>
-          {isTabActive('home') && (
-            <span
-              aria-hidden="true"
-              className="absolute bottom-0 w-12 h-[3px] rounded-full bg-[#00B5C2]"
-            />
-          )}
-        </button>
+        {renderSideTab(sideTabs[0])}
 
         {/* 2. Favoritos */}
-        <button
-          type="button"
-          onClick={() => onSelectTab('favorites')}
-          aria-current={isTabActive('favorites') ? 'page' : undefined}
-          className="relative flex flex-col items-center justify-end h-full pb-1.5 pt-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#00B5C2]"
-        >
-          <Heart
-            className={`w-[23px] h-[23px] transition-colors ${
-              isTabActive('favorites')
-                ? 'text-[#00B5C2] fill-[#00B5C2]'
-                : 'text-[#4B5560]'
-            }`}
-            strokeWidth={2.1}
-          />
-          <span
-            className={`text-[10.5px] mt-0.5 leading-tight whitespace-nowrap ${
-              isTabActive('favorites')
-                ? 'font-extrabold text-[#00A8B5]'
-                : 'font-semibold text-[#4B5560]'
-            }`}
-          >
-            Favoritos
-          </span>
-          {isTabActive('favorites') && (
-            <span
-              aria-hidden="true"
-              className="absolute bottom-0 w-12 h-[3px] rounded-full bg-[#00B5C2]"
-            />
-          )}
-        </button>
+        {renderSideTab(sideTabs[1])}
 
-        {/* 3. Publicar (+) destacado */}
+        {/* 3. Subastar (+) botón central circular en turquesa corporativo */}
         <button
           type="button"
           onClick={() => onSelectTab('publish')}
-          aria-current={isTabActive('publish') ? 'page' : undefined}
-          className="relative flex flex-col items-center justify-end h-full pb-1.5 cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#00B5C2]"
+          aria-current={publishActive ? 'page' : undefined}
+          className="relative flex flex-col items-center justify-end h-full pb-1 cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00B5C2] rounded-full"
         >
           <span
-            className={`w-[42px] h-[42px] -mt-3 rounded-full bg-[#00B5C2] text-white flex items-center justify-center shadow-[0_4px_12px_rgba(0,181,194,0.38)] group-active:scale-95 transition-transform ${
-              isTabActive('publish') ? 'ring-2 ring-offset-2 ring-[#00B5C2]' : ''
+            className={`-mt-1.5 w-[38px] h-[38px] sm:w-[40px] sm:h-[40px] rounded-full flex items-center justify-center text-white ring-2 transition-all duration-150 group-active:scale-95 ${
+              publishActive
+                ? 'bg-[#009AA6] ring-[#D7F5F7] shadow-[0_4px_14px_rgba(0,154,166,0.40)]'
+                : 'bg-[#00B5C2] group-hover:bg-[#00A5B1] ring-white/90 shadow-[0_4px_12px_rgba(0,181,194,0.34)]'
             }`}
           >
-            <Plus className="w-[24px] h-[24px]" strokeWidth={3} />
+            <Plus className="w-[20px] h-[20px]" strokeWidth={2.9} />
           </span>
           <span
-            className={`text-[10.5px] mt-0.5 leading-tight whitespace-nowrap ${
-              isTabActive('publish')
-                ? 'font-extrabold text-[#00A8B5]'
-                : 'font-semibold text-[#4B5560]'
+            className={`text-[10px] mt-0.5 leading-none tracking-[-0.01em] whitespace-nowrap ${
+              publishActive
+                ? 'font-extrabold text-[#009AA6]'
+                : 'font-bold text-[#3F4852] group-hover:text-[#111315]'
             }`}
           >
             Subastar
           </span>
-          {isTabActive('publish') && (
-            <span
-              aria-hidden="true"
-              className="absolute bottom-0 w-12 h-[3px] rounded-full bg-[#00B5C2]"
-            />
-          )}
         </button>
 
         {/* 4. Mis pujas */}
-        <button
-          type="button"
-          onClick={() => onSelectTab('bids')}
-          aria-current={isTabActive('bids') ? 'page' : undefined}
-          className="relative flex flex-col items-center justify-end h-full pb-1.5 pt-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#00B5C2]"
-        >
-          <Gavel
-            className={`w-[23px] h-[23px] transition-colors ${
-              isTabActive('bids') ? 'text-[#00B5C2]' : 'text-[#4B5560]'
-            }`}
-            strokeWidth={2.1}
-          />
-          <span
-            className={`text-[10.5px] mt-0.5 leading-tight whitespace-nowrap ${
-              isTabActive('bids')
-                ? 'font-extrabold text-[#00A8B5]'
-                : 'font-semibold text-[#4B5560]'
-            }`}
-          >
-            Mis pujas
-          </span>
-          {isTabActive('bids') && (
-            <span
-              aria-hidden="true"
-              className="absolute bottom-0 w-12 h-[3px] rounded-full bg-[#00B5C2]"
-            />
-          )}
-        </button>
+        {renderSideTab(sideTabs[2])}
 
         {/* 5. Perfil */}
-        <button
-          type="button"
-          onClick={() => onSelectTab('profile')}
-          aria-current={isTabActive('profile') ? 'page' : undefined}
-          className="relative flex flex-col items-center justify-end h-full pb-1.5 pt-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#00B5C2]"
-        >
-          <User
-            className={`w-[23px] h-[23px] transition-colors ${
-              isTabActive('profile') ? 'text-[#00B5C2]' : 'text-[#4B5560]'
-            }`}
-            strokeWidth={2.1}
-          />
-          <span
-            className={`text-[10.5px] mt-0.5 leading-tight whitespace-nowrap ${
-              isTabActive('profile')
-                ? 'font-extrabold text-[#00A8B5]'
-                : 'font-semibold text-[#4B5560]'
-            }`}
-          >
-            Perfil
-          </span>
-          {isTabActive('profile') && (
-            <span
-              aria-hidden="true"
-              className="absolute bottom-0 w-12 h-[3px] rounded-full bg-[#00B5C2]"
-            />
-          )}
-        </button>
+        {renderSideTab(sideTabs[3])}
       </div>
     </nav>
   );
 };
+

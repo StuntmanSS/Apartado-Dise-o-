@@ -1,4 +1,6 @@
 import { AdminSubmission, PublishDraft } from '../types';
+import { resolveEffectiveItvStatus } from './listingFormatters';
+import { validateAuctionPricing } from './auctionPricing';
 
 export interface FieldEvaluation {
   step: number;
@@ -53,64 +55,327 @@ function evalField(
   };
 }
 
+export interface DocumentalFactItem {
+  id: 'traffic' | 'permiso' | 'ficha' | 'itv' | 'insurance';
+  label: string;
+  value: string;
+  statement: string;
+  status: 'ok' | 'warn' | 'bad';
+}
+
 export interface DocumentalIndicator {
   color: 'verde' | 'naranja' | 'rojo';
+  shortLabel: string;
   label: string;
   description: string;
+  legendItems: string[];
+  reasons: string[];
+  availableItems: string[];
+  missingItems: string[];
+  facts: DocumentalFactItem[];
+  dotClass: string;
   badgeClass: string;
+  cardClass: string;
+  tone: 'ok' | 'warn' | 'bad';
+}
+
+function joinSpanishList(items: string[]): string {
+  if (items.length === 0) return '';
+  if (items.length === 1) return items[0];
+  const last = items[items.length - 1];
+  const conj = /^(i|hi)/i.test(last.trim()) ? ' e ' : ' y ';
+  return `${items.slice(0, -1).join(', ')}${conj}${last}`;
 }
 
 /**
- * Calcula automáticamente el indicador documental para la vista del comprador
- * en función de ficha técnica, permiso de circulación, situación en Tráfico e ITV.
- * El vendedor nunca elige este color manualmente.
+ * Calcula la «Situación legal del vehículo» a partir de las 5 variables:
+ * 1. Estado administrativo (Alta, Baja temporal, Baja definitiva)
+ * 2. Permiso de circulación (Sí, No)
+ * 3. Ficha técnica (Sí, No)
+ * 4. ITV en vigor (Sí, No)
+ * 5. Seguro en vigor (Sí, No)
+ *
+ * Asignación de color:
+ * - Rojo: incapacitantes graves para circular (baja definitiva / sin alta, sin ficha técnica o sin permiso de circulación).
+ * - Naranja: incapacitantes leves para circular (ausencia de seguro, sin ITV en vigor o baja temporal).
+ * - Verde: todo favorable (alta, permiso de circulación, ficha técnica, ITV en vigor y seguro en vigor).
  */
 export function computeDocumentalStatus(
   draft: PublishDraft
 ): DocumentalIndicator {
-  const isProject = draft.category === 'project';
-  const hasFicha = draft.fichaTecnica === 'si';
-  const noFicha = draft.fichaTecnica === 'no';
+  const isAlta = draft.trafficStatus === 'alta';
+  const isBajaTemp = draft.trafficStatus === 'baja_temporal';
+  const isBajaDef = draft.trafficStatus === 'baja_definitiva';
   const hasPermiso = draft.permisoCirculacion === 'si';
   const noPermiso = draft.permisoCirculacion === 'no';
-  const isAlta = draft.trafficStatus === 'alta';
-  const isBajaDef = draft.trafficStatus === 'baja_definitiva';
+  const hasFicha = draft.fichaTecnica === 'si';
+  const noFicha = draft.fichaTecnica === 'no';
+  const effectiveItvStatus = resolveEffectiveItvStatus(
+    draft.itvStatus,
+    draft.itvExpiryDate
+  );
   const isItvOk =
-    draft.itvStatus === 'en_vigor' || draft.itvStatus === 'exento_historico';
+    effectiveItvStatus === 'en_vigor' ||
+    effectiveItvStatus === 'exento' ||
+    effectiveItvStatus === 'exento_historico';
+  const noItv =
+    effectiveItvStatus === 'caducada' ||
+    effectiveItvStatus === 'desfavorable' ||
+    effectiveItvStatus === 'sin_itv' ||
+    effectiveItvStatus === 'nunca';
+  const hasInsurance = draft.insuranceStatus === 'si';
+  const noInsurance = draft.insuranceStatus === 'no';
 
-  // Escenarios menos favorables -> Rojo
-  if (
-    isBajaDef ||
-    (noFicha && noPermiso) ||
-    (noFicha && !isAlta)
+  const facts: DocumentalFactItem[] = [];
+  const availableItems: string[] = [];
+  const missingItems: string[] = [];
+  const severeCauses: string[] = [];
+  const mildCauses: string[] = [];
+
+  // 1. Estado administrativo (Alta, Baja temporal, Baja definitiva)
+  if (isAlta) {
+    facts.push({
+      id: 'traffic',
+      label: 'Estado administrativo',
+      value: 'Alta',
+      statement: 'Estado administrativo: Alta',
+      status: 'ok',
+    });
+    availableItems.push('alta administrativa');
+  } else if (isBajaTemp) {
+    facts.push({
+      id: 'traffic',
+      label: 'Estado administrativo',
+      value: 'Baja temporal',
+      statement: 'Estado administrativo: Baja temporal',
+      status: 'warn',
+    });
+    missingItems.push('Baja temporal');
+    mildCauses.push('baja temporal');
+  } else if (isBajaDef) {
+    facts.push({
+      id: 'traffic',
+      label: 'Estado administrativo',
+      value: 'Baja definitiva',
+      statement: 'Estado administrativo: Baja definitiva',
+      status: 'bad',
+    });
+    missingItems.push('Baja definitiva');
+    severeCauses.push('baja definitiva');
+  } else {
+    facts.push({
+      id: 'traffic',
+      label: 'Estado administrativo',
+      value: 'Sin confirmar',
+      statement: 'Estado administrativo: Sin confirmar',
+      status: 'bad',
+    });
+    missingItems.push('Estado administrativo sin confirmar');
+    severeCauses.push('estado administrativo sin confirmar');
+  }
+
+  // 2. Permiso de circulación (Sí, No)
+  if (hasPermiso) {
+    facts.push({
+      id: 'permiso',
+      label: 'Permiso de circulación',
+      value: 'Sí',
+      statement: 'Permiso de circulación: Sí',
+      status: 'ok',
+    });
+    availableItems.push('permiso de circulación');
+  } else if (noPermiso) {
+    facts.push({
+      id: 'permiso',
+      label: 'Permiso de circulación',
+      value: 'No',
+      statement: 'Permiso de circulación: No',
+      status: 'bad',
+    });
+    missingItems.push('Sin permiso de circulación');
+    severeCauses.push('ausencia de permiso de circulación');
+  } else {
+    facts.push({
+      id: 'permiso',
+      label: 'Permiso de circulación',
+      value: 'Sin confirmar',
+      statement: 'Permiso de circulación: Sin confirmar',
+      status: 'warn',
+    });
+    missingItems.push('Permiso de circulación sin confirmar');
+    mildCauses.push('permiso de circulación sin confirmar');
+  }
+
+  // 3. Ficha técnica (Sí, No)
+  if (hasFicha) {
+    facts.push({
+      id: 'ficha',
+      label: 'Ficha técnica',
+      value: 'Sí',
+      statement: 'Ficha técnica: Sí',
+      status: 'ok',
+    });
+    availableItems.push('ficha técnica');
+  } else if (noFicha) {
+    facts.push({
+      id: 'ficha',
+      label: 'Ficha técnica',
+      value: 'No',
+      statement: 'Ficha técnica: No',
+      status: 'bad',
+    });
+    missingItems.push('Sin ficha técnica');
+    severeCauses.push('ausencia de ficha técnica');
+  } else {
+    facts.push({
+      id: 'ficha',
+      label: 'Ficha técnica',
+      value: 'Sin confirmar',
+      statement: 'Ficha técnica: Sin confirmar',
+      status: 'warn',
+    });
+    missingItems.push('Ficha técnica sin confirmar');
+    mildCauses.push('ficha técnica sin confirmar');
+  }
+
+  // 4. ITV en vigor (Sí, No) — validado frente a la fecha real del calendario
+  if (effectiveItvStatus === 'en_vigor') {
+    facts.push({
+      id: 'itv',
+      label: 'ITV en vigor',
+      value: 'Sí',
+      statement: 'ITV en vigor: Sí',
+      status: 'ok',
+    });
+    availableItems.push('ITV en vigor');
+  } else if (
+    effectiveItvStatus === 'exento' ||
+    effectiveItvStatus === 'exento_historico'
   ) {
+    facts.push({
+      id: 'itv',
+      label: 'ITV en vigor',
+      value: 'Sí (exento)',
+      statement: 'ITV en vigor: Sí (exento histórico)',
+      status: 'ok',
+    });
+    availableItems.push('ITV exenta');
+  } else if (noItv) {
+    facts.push({
+      id: 'itv',
+      label: 'ITV en vigor',
+      value: 'No',
+      statement: 'ITV en vigor: No',
+      status: 'warn',
+    });
+    missingItems.push('Sin ITV en vigor');
+    mildCauses.push('ausencia de ITV en vigor');
+  } else {
+    facts.push({
+      id: 'itv',
+      label: 'ITV en vigor',
+      value: 'Sin confirmar',
+      statement: 'ITV en vigor: Sin confirmar',
+      status: 'warn',
+    });
+    missingItems.push('ITV en vigor sin confirmar');
+    mildCauses.push('ITV sin confirmar');
+  }
+
+  // 5. Seguro en vigor (Sí, No)
+  if (hasInsurance) {
+    facts.push({
+      id: 'insurance',
+      label: 'Seguro en vigor',
+      value: 'Sí',
+      statement: 'Seguro en vigor: Sí',
+      status: 'ok',
+    });
+    availableItems.push('seguro en vigor');
+  } else if (noInsurance) {
+    facts.push({
+      id: 'insurance',
+      label: 'Seguro en vigor',
+      value: 'No',
+      statement: 'Seguro en vigor: No',
+      status: 'warn',
+    });
+    missingItems.push('Sin seguro en vigor');
+    mildCauses.push('ausencia de seguro en vigor');
+  } else {
+    facts.push({
+      id: 'insurance',
+      label: 'Seguro en vigor',
+      value: 'Sin confirmar',
+      statement: 'Seguro en vigor: Sin confirmar',
+      status: 'warn',
+    });
+    missingItems.push('Seguro en vigor sin confirmar');
+    mildCauses.push('seguro sin confirmar');
+  }
+
+  // ROJO -> Incapacitantes graves: baja definitiva (o sin alta), ausencia de ficha técnica o ausencia de permiso de circulación
+  if (isBajaDef || (!isAlta && !isBajaTemp) || noFicha || noPermiso) {
+    const allCauses = [...severeCauses, ...mildCauses];
     return {
       color: 'rojo',
-      label: 'Rojo · Documentación incompleta o baja definitiva',
-      description:
-        'Baja definitiva o ausencia de documentación esencial (ficha técnica / permiso).',
+      shortLabel: 'Rojo · No apto para circular',
+      label: 'Situación legal: Rojo (no apto para circular)',
+      description: `Color rojo por presentar incapacitantes para circular: ${joinSpanishList(allCauses)}.`,
+      legendItems: ['No apto para circular', 'Requiere atención documental'],
+      reasons: missingItems,
+      availableItems,
+      missingItems,
+      facts,
+      dotClass: 'bg-[#DC2626]',
       badgeClass: 'bg-[#FEE2E2] text-[#991B1B] border border-[#FCA5A5]',
+      cardClass: 'bg-[#FEF2F2] border-[#FCA5A5] text-[#7F1D1D]',
+      tone: 'bad',
     };
   }
 
-  // Escenario más favorable -> Verde
-  if (isAlta && hasFicha && hasPermiso && (isItvOk || (isProject && !draft.itvStatus))) {
+  // VERDE -> Todo favorable
+  if (isAlta && hasPermiso && hasFicha && isItvOk && hasInsurance) {
     return {
       color: 'verde',
-      label: 'Verde · Documentación favorable y al día',
-      description:
-        'Alta en Tráfico con ficha técnica, permiso de circulación e ITV en vigor/exenta.',
+      shortLabel: 'Verde · Todo favorable',
+      label: 'Situación legal: Verde (todo favorable)',
+      description: 'Color verde porque todas las variables legales y documentales son favorables para circular.',
+      legendItems: ['En circulación', 'Listo para transferir!!'],
+      reasons: facts.map((f) => f.statement),
+      availableItems,
+      missingItems: [],
+      facts,
+      dotClass: 'bg-[#16A34A]',
       badgeClass: 'bg-[#DCFCE7] text-[#166534] border border-[#86EFAC]',
+      cardClass: 'bg-[#F0FDF4] border-[#86EFAC] text-[#14532D]',
+      tone: 'ok',
     };
   }
 
-  // Escenarios intermedios (ITV caducada/sin ITV, baja temporal, en trámite, falta 1 doc o desconocido) -> Naranja
+  // NARANJA -> Solo y únicamente los condicionantes individuales que tenga (1, 2 o 3)
+  const orangeLegendItems: string[] = [];
+  if (isBajaTemp) orangeLegendItems.push('En baja temporal');
+  if (noItv) orangeLegendItems.push('Sin ITV');
+  if (noInsurance) orangeLegendItems.push('Sin seguro en vigor');
+  if (orangeLegendItems.length === 0) {
+    orangeLegendItems.push('Documentación por confirmar');
+  }
+
   return {
     color: 'naranja',
-    label: 'Naranja · Requiere trámite, ITV o revisión documental',
-    description:
-      'Baja temporal, documentación en trámite, ITV caducada/ausente o algún dato pendiente.',
+    shortLabel: 'Naranja · Incidencia leve',
+    label: 'Situación legal: Naranja (incidencia leve para circular)',
+    description: `Color naranja por presentar incapacitantes leves para circular: ${joinSpanishList(mildCauses)}.`,
+    legendItems: orangeLegendItems,
+    reasons: missingItems,
+    availableItems,
+    missingItems,
+    facts,
+    dotClass: 'bg-[#F97316]',
     badgeClass: 'bg-[#FFEDD5] text-[#9A3412] border border-[#FDBA74]',
+    cardClass: 'bg-[#FFF7ED] border-[#FDBA74] text-[#7C2D12]',
+    tone: 'warn',
   };
 }
 
@@ -138,6 +403,12 @@ export function computeVeracityDigest(draft: PublishDraft): string {
     hasPastAccidents: draft.hasPastAccidents,
     hasModifications: draft.hasModifications,
     descriptionGeneral: draft.descriptionGeneral,
+    expectedPrice: draft.expectedPrice,
+    calculatedStartingPrice: draft.calculatedStartingPrice ?? null,
+    reserveChoice: draft.reserveChoice ?? (draft.hasReservePrice ? 'with_reserve' : ''),
+    hasReservePrice: draft.hasReservePrice,
+    reservePrice: draft.reservePrice,
+    noReserveAccepted: Boolean(draft.noReserveAccepted),
     projectState: draft.projectState,
   };
   return JSON.stringify(payload);
@@ -329,7 +600,56 @@ export function evaluatePublishDraft(
       fields.push(evalField(4, 'Clásico', 'Originalidad / restauraciones', draft.classicOriginality, false));
     }
 
-    // --- PASO 5: VÍDEO Y DESCRIPCIÓN ---
+    // --- PASO 5: PRECIO, VÍDEO Y DESCRIPCIÓN ---
+    const pricingCheck = validateAuctionPricing({
+      expectedPrice: draft.expectedPrice,
+      reserveChoice: draft.reserveChoice,
+      hasReservePrice: draft.hasReservePrice,
+      reservePrice: draft.reservePrice,
+      noReserveAccepted: draft.noReserveAccepted,
+    });
+    const hasValidExpected = !pricingCheck.errors.some((e) => e.field === 'expectedPrice');
+    const reserveChoiceVal =
+      draft.reserveChoice === 'with_reserve' ||
+      (draft.reserveChoice !== 'without_reserve' && draft.hasReservePrice)
+        ? 'with_reserve'
+        : draft.reserveChoice === 'without_reserve'
+          ? 'without_reserve'
+          : '';
+    fields.push(
+      evalField(
+        5,
+        'Precio y reserva',
+        'Cantidad deseada por el vendedor (mayor que 0 €)',
+        hasValidExpected ? (draft.expectedPrice ?? '') : '',
+        true
+      )
+    );
+    fields.push(
+      evalField(5, 'Precio y reserva', 'Elección de reserva privada', reserveChoiceVal, true)
+    );
+    if (reserveChoiceVal === 'with_reserve') {
+      const hasValidReserve = !pricingCheck.errors.some((e) => e.field === 'reservePrice');
+      fields.push(
+        evalField(
+          5,
+          'Precio y reserva',
+          'Importe de reserva privada (superior al precio de salida)',
+          hasValidReserve ? (draft.reservePrice ?? '') : '',
+          true
+        )
+      );
+    } else if (reserveChoiceVal === 'without_reserve') {
+      fields.push(
+        evalField(
+          5,
+          'Precio y reserva',
+          'Aceptación obligatoria de subasta sin reserva',
+          draft.noReserveAccepted ? 'ok' : '',
+          true
+        )
+      );
+    }
     fields.push(evalField(5, 'Descripción', 'Descripción general del vehículo', draft.descriptionGeneral, true));
     fields.push(evalField(5, 'Vídeo', 'Enlace de vídeo YouTube', draft.youtubeUrl, false));
   } else {
@@ -360,8 +680,61 @@ export function evaluatePublishDraft(
     fields.push(evalField(3, 'Estado del proyecto', 'Piezas que faltan', ps.missingParts, false));
     fields.push(evalField(3, 'Estado del proyecto', 'Piezas que se entregan', ps.includedParts, false));
 
-    // Paso 4: Descripción y revisión
+    // Paso 4: Descripción, precio y revisión (misma regla uniforme del 20 % y reserva)
+    const projectPricingCheck = validateAuctionPricing({
+      expectedPrice: draft.expectedPrice,
+      reserveChoice: draft.reserveChoice,
+      hasReservePrice: draft.hasReservePrice,
+      reservePrice: draft.reservePrice,
+      noReserveAccepted: draft.noReserveAccepted,
+    });
+    const projectHasValidExpected = !projectPricingCheck.errors.some(
+      (e) => e.field === 'expectedPrice'
+    );
+    const projectReserveChoiceVal =
+      draft.reserveChoice === 'with_reserve' ||
+      (draft.reserveChoice !== 'without_reserve' && draft.hasReservePrice)
+        ? 'with_reserve'
+        : draft.reserveChoice === 'without_reserve'
+          ? 'without_reserve'
+          : '';
     fields.push(evalField(4, 'Descripción del proyecto', 'Descripción general del proyecto', draft.descriptionGeneral, true));
+    fields.push(
+      evalField(
+        4,
+        'Precio y reserva',
+        'Cantidad deseada por el vendedor (mayor que 0 €)',
+        projectHasValidExpected ? (draft.expectedPrice ?? '') : '',
+        true
+      )
+    );
+    fields.push(
+      evalField(4, 'Precio y reserva', 'Elección de reserva privada', projectReserveChoiceVal, true)
+    );
+    if (projectReserveChoiceVal === 'with_reserve') {
+      const projectHasValidReserve = !projectPricingCheck.errors.some(
+        (e) => e.field === 'reservePrice'
+      );
+      fields.push(
+        evalField(
+          4,
+          'Precio y reserva',
+          'Importe de reserva privada (superior al precio de salida)',
+          projectHasValidReserve ? (draft.reservePrice ?? '') : '',
+          true
+        )
+      );
+    } else if (projectReserveChoiceVal === 'without_reserve') {
+      fields.push(
+        evalField(
+          4,
+          'Precio y reserva',
+          'Aceptación obligatoria de subasta sin reserva',
+          draft.noReserveAccepted ? 'ok' : '',
+          true
+        )
+      );
+    }
   }
 
   // Cálculo de indicadores independientes (Reglas Sección 11 y 12)

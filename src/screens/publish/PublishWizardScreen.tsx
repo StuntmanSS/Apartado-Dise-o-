@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { DemoUser, PublishDraft } from '../../types';
 import { evaluatePublishDraft } from '../../utils/publishScoring';
+import { validateAuctionPricing } from '../../utils/auctionPricing';
 import {
   AdaptiveProgressBar,
   getStepsForCategory,
@@ -40,12 +41,23 @@ export const PublishWizardScreen: React.FC<PublishWizardScreenProps> = ({
   onSubmitDraft,
 }) => {
   const [savedFeedback, setSavedFeedback] = useState(false);
+  const [reserveBlockWarning, setReserveBlockWarning] = useState(false);
 
   const category = draft.category ?? 'used';
   const steps = getStepsForCategory(category);
   const totalSteps = steps.length;
   const currentStep = Math.min(Math.max(1, draft.currentStep), totalSteps);
   const scoring = evaluatePublishDraft(draft);
+  const pricingValidation = validateAuctionPricing({
+    expectedPrice: draft.expectedPrice,
+    reserveChoice: draft.reserveChoice,
+    hasReservePrice: draft.hasReservePrice,
+    reservePrice: draft.reservePrice,
+    noReserveAccepted: draft.noReserveAccepted,
+  });
+  const reserveComplete = pricingValidation.valid;
+  const isOnStep5Pricing = category !== 'project' && currentStep === 5;
+  const showReserveBlock = isOnStep5Pricing && reserveBlockWarning && !reserveComplete;
 
   const vehicleHeadline =
     [draft.make, draft.model, draft.engineName, draft.manufactureYear]
@@ -54,6 +66,16 @@ export const PublishWizardScreen: React.FC<PublishWizardScreenProps> = ({
 
   const goToStep = (stepNumber: number) => {
     const safe = Math.min(Math.max(1, stepNumber), totalSteps);
+    // Bloquear avance desde Paso 5 a Revisión final si falta decidir el precio de reserva
+    if (category !== 'project' && currentStep === 5 && safe > 5 && !reserveComplete) {
+      setReserveBlockWarning(true);
+      const el = document.getElementById('pricing-reserve-section');
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      return;
+    }
+    setReserveBlockWarning(false);
     onUpdateDraft({ currentStep: safe });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -200,7 +222,11 @@ export const PublishWizardScreen: React.FC<PublishWizardScreenProps> = ({
               />
             )}
             {currentStep === 5 && (
-              <Step5VideoDescription draft={draft} onUpdate={onUpdateDraft} />
+              <Step5VideoDescription
+                draft={draft}
+                onUpdate={onUpdateDraft}
+                highlightReserveRequired={showReserveBlock}
+              />
             )}
             {currentStep === 6 && (
               <FinalReviewStep
@@ -215,6 +241,17 @@ export const PublishWizardScreen: React.FC<PublishWizardScreenProps> = ({
           </>
         )}
       </div>
+
+      {/* Aviso bloqueante si falta configurar correctamente precio deseado, reserva o aceptación sin reserva */}
+      {showReserveBlock && (
+        <div className="rounded-2xl bg-[#FFF3E8] border-2 border-[#FF6B00] px-4 py-3 flex items-start gap-2.5">
+          <AlertCircle className="w-5 h-5 text-[#FF6B00] shrink-0 mt-0.5" />
+          <p className="text-xs font-extrabold text-[#9A3412] leading-snug">
+            {pricingValidation.errors[0]?.message ??
+              'Completa correctamente el importe deseado y la configuración de reserva antes de continuar a la revisión final.'}
+          </p>
+        </div>
+      )}
 
       {/* Navegación inferior entre pasos */}
       {!isLastStep && (
@@ -233,7 +270,11 @@ export const PublishWizardScreen: React.FC<PublishWizardScreenProps> = ({
           <button
             type="button"
             onClick={() => goToStep(currentStep + 1)}
-            className="flex-1 sm:flex-none sm:min-w-[260px] h-12 px-5 rounded-xl bg-[#00B5C2] hover:bg-[#00A4B0] active:scale-[0.99] text-white font-extrabold text-xs sm:text-sm tracking-wide shadow-[0_4px_14px_rgba(0,181,194,0.3)] inline-flex items-center justify-center gap-2 cursor-pointer"
+            className={`flex-1 sm:flex-none sm:min-w-[260px] h-12 px-5 rounded-xl font-extrabold text-xs sm:text-sm tracking-wide inline-flex items-center justify-center gap-2 transition-all cursor-pointer ${
+              isOnStep5Pricing && !reserveComplete
+                ? 'bg-[#00B5C2]/55 hover:bg-[#00B5C2]/70 text-white shadow-none'
+                : 'bg-[#00B5C2] hover:bg-[#00A4B0] active:scale-[0.99] text-white shadow-[0_4px_14px_rgba(0,181,194,0.3)]'
+            }`}
           >
             <span>
               GUARDAR Y CONTINUAR A {nextStepDef?.shortLabel.toUpperCase()}

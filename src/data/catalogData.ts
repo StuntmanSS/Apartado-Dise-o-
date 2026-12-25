@@ -1,53 +1,8 @@
 import { AdminSubmission, PublishCategory, PublishDraft, WheelSpec } from '../types';
+import { buildPrivatePricingDossier } from '../utils/auctionPricing';
 import catUsedImg from '../assets/images/cat_accord_tourer_2005_1797898880378.jpg';
 import catClassicImg from '../assets/images/cat_seat124_ranchera_1797898338715.jpg';
 import catProjectImg from '../assets/images/cat_kadett_gsi_rojo_1797898880012.jpg';
-import { EXPANDED_CATALOG_MAKES } from './expandedCatalog';
-
-export interface CatalogPowertrain {
-  id: string;
-  name: string;
-  engineCode: string;
-  displacementCc: string;
-  powerHp: string;
-  powerKw: string;
-  transmissionType: 'manual' | 'automatic' | 'semi_auto' | 'cvt';
-  gearsCount: string;
-  fuelType: 'gasolina' | 'diesel' | 'hibrido' | 'electrico' | 'glp';
-  yearStart: number;
-  yearEnd: number;
-  verified: boolean;
-}
-
-export interface CatalogVersion {
-  id: string;
-  name: string;
-  verified: boolean;
-  powertrains: CatalogPowertrain[];
-}
-
-export interface CatalogGeneration {
-  id: string;
-  name: string;
-  yearStart: number;
-  yearEnd: number;
-  verified: boolean;
-  versions: CatalogVersion[];
-}
-
-export interface CatalogModel {
-  id: string;
-  name: string;
-  verified: boolean;
-  generations: CatalogGeneration[];
-}
-
-export interface CatalogMake {
-  id: string;
-  name: string;
-  verified: boolean;
-  models: CatalogModel[];
-}
 
 export const CATEGORY_CARDS: {
   id: PublishCategory;
@@ -82,8 +37,6 @@ export const CATEGORY_CARDS: {
   },
 ];
 
-export const SHITBID_LOCAL_CATALOG: CatalogMake[] = EXPANDED_CATALOG_MAKES;
-
 export const VERACITY_TEXT_VERSION = 'v1.0-prototipo';
 
 export const VERACITY_STATEMENT_PARAGRAPHS = [
@@ -109,11 +62,14 @@ export function createEmptyWheel(): WheelSpec {
 export function createEmptyPublishDraft(
   category: PublishCategory | null = null
 ): PublishDraft {
+  const randomSuffix = Math.random().toString(36).slice(2, 6).toUpperCase();
   return {
-    id: `PUB-${Date.now().toString(36).toUpperCase()}`,
+    id: `PUB-${Date.now().toString(36).toUpperCase()}-${randomSuffix}`,
     category,
     currentStep: 1,
     updatedAt: new Date().toISOString(),
+    sellerIntroCompleted: false,
+    sellerIntroStep: 1,
 
     catalogYearFilter: '',
     make: '',
@@ -376,6 +332,14 @@ export function createEmptyPublishDraft(
     descriptionBuyerCircumstances: '',
     descriptionAdditionalNotes: '',
 
+    expectedPrice: '',
+    calculatedStartingPrice: null,
+    reserveChoice: '',
+    hasReservePrice: false,
+    reservePrice: '',
+    noReserveAccepted: false,
+    noReserveAcceptedAt: null,
+
     projectPhotos: [],
     projectState: {
       isComplete: '',
@@ -402,6 +366,8 @@ export function createEmptyPublishDraft(
 export function createSeedAdminSubmission(): AdminSubmission {
   const sampleDraft = createEmptyPublishDraft('classic');
   sampleDraft.id = 'PUB-DEMO-131';
+  sampleDraft.sellerIntroCompleted = true;
+  sampleDraft.sellerIntroStep = 4;
   sampleDraft.make = 'SEAT';
   sampleDraft.model = '131';
   sampleDraft.modelIsManual = true;
@@ -484,12 +450,26 @@ export function createSeedAdminSubmission(): AdminSubmission {
   sampleDraft.classicOriginality = 'Mayormente original, repintado hace unos 10 años.';
   sampleDraft.descriptionGeneral =
     'SEAT 131 Supermirafiori 1600 TC guardado en garaje privado. Arranca y circula, lleva ITV caducada por falta de uso.';
+  sampleDraft.expectedPrice = '5000';
+  sampleDraft.calculatedStartingPrice = 1000;
+  sampleDraft.reserveChoice = 'with_reserve';
+  sampleDraft.hasReservePrice = true;
+  sampleDraft.reservePrice = '3500';
+  sampleDraft.noReserveAccepted = false;
+  sampleDraft.noReserveAcceptedAt = null;
   sampleDraft.veracityAccepted = true;
   sampleDraft.veracityAcceptedAt = '2026-12-21T10:15:00.000Z';
+
+  const seedPricing = buildPrivatePricingDossier({
+    draft: sampleDraft,
+    sellerEmail: 'usuario.demo@shitbid.es',
+    nowIso: '2026-12-21T10:15:00.000Z',
+  });
 
   return {
     id: 'PUB-DEMO-131',
     draft: sampleDraft,
+    pricingDossier: seedPricing.ok ? seedPricing.dossier : undefined,
     status: 'pending',
     submittedByEmail: 'usuario.demo@shitbid.es',
     submittedByName: 'Usuario Demo',

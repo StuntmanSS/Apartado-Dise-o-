@@ -14,7 +14,7 @@ export function getStepsForCategory(category: PublishCategory): StepDefinition[]
       { number: 1, shortLabel: 'Datos y docs', fullTitle: 'Datos y documentación' },
       { number: 2, shortLabel: 'Fotos y vídeo', fullTitle: 'Fotografías y vídeo' },
       { number: 3, shortLabel: 'Estado', fullTitle: 'Estado del proyecto' },
-      { number: 4, shortLabel: 'Revisión', fullTitle: 'Descripción y revisión' },
+      { number: 4, shortLabel: 'Precio y rev.', fullTitle: 'Descripción, precio y revisión' },
     ];
   }
 
@@ -22,8 +22,8 @@ export function getStepsForCategory(category: PublishCategory): StepDefinition[]
     { number: 1, shortLabel: 'Datos', fullTitle: 'Datos del vehículo' },
     { number: 2, shortLabel: 'Exterior', fullTitle: 'Exterior y ruedas' },
     { number: 3, shortLabel: 'Interior', fullTitle: 'Interior y habitáculo' },
-    { number: 4, shortLabel: 'Motor', fullTitle: 'Motor y mecánica' },
-    { number: 5, shortLabel: 'Vídeo y desc.', fullTitle: 'Vídeo y descripción' },
+    { number: 4, shortLabel: 'Motor y vídeo', fullTitle: 'Motor, fotografías y vídeo' },
+    { number: 5, shortLabel: 'Precio y desc.', fullTitle: 'Datos económicos y descripción' },
     { number: 6, shortLabel: 'Revisión', fullTitle: 'Revisión del anuncio' },
   ];
 }

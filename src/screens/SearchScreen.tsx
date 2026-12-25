@@ -2,6 +2,7 @@ import React from 'react';
 import { ChevronRight, Clock } from 'lucide-react';
 import { Vehicle } from '../types';
 import { formatCountdown, formatEuro, isCountdownUrgent } from '../data/vehicles';
+import { computeDocumentalStatus } from '../utils/publishScoring';
 
 interface SearchScreenProps {
   query: string;
@@ -75,6 +76,9 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
             {filteredVehicles.map((vehicle) => {
               const remaining =
                 remainingByVehicle[vehicle.id] ?? vehicle.initialRemainingSeconds;
+              const docIndicator = vehicle.listingDraft
+                ? computeDocumentalStatus(vehicle.listingDraft)
+                : null;
               return (
                 <button
                   key={vehicle.id}
@@ -82,12 +86,22 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
                   onClick={() => onSelectVehicle(vehicle.id)}
                   className="w-full bg-white rounded-[16px] p-2.5 shadow-[0_2px_10px_rgba(15,23,42,0.06)] hover:shadow-[0_4px_14px_rgba(15,23,42,0.10)] active:scale-[0.99] transition-all flex items-center gap-3 text-left cursor-pointer"
                 >
-                  <img
-                    src={vehicle.imageUrl}
-                    alt={vehicle.imageAlt}
-                    referrerPolicy="no-referrer"
-                    className="w-24 h-[72px] rounded-[12px] object-cover shrink-0 bg-[#E6EAEE]"
-                  />
+                  <div className="relative w-24 h-[72px] rounded-[12px] overflow-hidden shrink-0 bg-[#E6EAEE]">
+                    <img
+                      src={vehicle.imageUrl}
+                      alt={vehicle.imageAlt}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                    {docIndicator && (
+                      <span
+                        role="img"
+                        aria-label={`${docIndicator.shortLabel}. ${docIndicator.description}`}
+                        title={`${docIndicator.shortLabel}: ${docIndicator.description}`}
+                        className={`absolute bottom-1.5 right-1.5 w-3 h-3 rounded-full ${docIndicator.dotClass} ring-[1.5px] ring-white shadow-sm`}
+                      />
+                    )}
+                  </div>
 
                   <div className="min-w-0 flex-1">
                     <h2 className="text-sm sm:text-base font-extrabold text-[#111315] truncate">

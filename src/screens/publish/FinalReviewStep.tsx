@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Edit3,
   FileCheck2,
+  Lock,
   PlayCircle,
   Send,
   ShieldCheck,
@@ -14,10 +15,18 @@ import {
   ScoringResult,
 } from '../../utils/publishScoring';
 import {
+  calculateStartingPrice,
+  formatEuroAmount,
+  parsePositiveEuroAmount,
+  validateAuctionPricing,
+} from '../../utils/auctionPricing';
+import { formatItvStatus } from '../../utils/listingFormatters';
+import {
   VERACITY_STATEMENT_PARAGRAPHS,
   VERACITY_TEXT_VERSION,
 } from '../../data/catalogData';
 import { FieldLabel } from '../../components/publish/FormControls';
+import { PricingReserveBlock } from '../../components/publish/PricingReserveBlock';
 
 interface FinalReviewStepProps {
   draft: PublishDraft;
@@ -73,14 +82,39 @@ export const FinalReviewStep: React.FC<FinalReviewStepProps> = ({
     [draft.make, draft.model, draft.version].filter(Boolean).join(' ') ||
     'Vehículo sin título todavía';
 
+  const parsedExpected = parsePositiveEuroAmount(draft.expectedPrice);
+  const computedStartingPrice =
+    parsedExpected !== null ? calculateStartingPrice(parsedExpected) : null;
+  const parsedReserve = parsePositiveEuroAmount(draft.reservePrice);
+  const pricingValidation = validateAuctionPricing({
+    expectedPrice: draft.expectedPrice,
+    reserveChoice: draft.reserveChoice,
+    hasReservePrice: draft.hasReservePrice,
+    reservePrice: draft.reservePrice,
+    noReserveAccepted: draft.noReserveAccepted,
+  });
+
   return (
     <div className="space-y-4">
-      {/* En Proyecto, Paso 4 incluye la descripción completa antes de la revisión */}
+      {/* En Proyecto, Paso 4: 1. Datos económicos -> 2. Descripción -> 3. Revisión */}
       {isProject && (
-        <div className="bg-white rounded-[18px] p-4 shadow-[0_2px_10px_rgba(15,23,42,0.06)] border border-black/[0.05] space-y-3">
-          <h3 className="text-sm font-extrabold text-[#111315]">
-            Descripción completa del proyecto
-          </h3>
+        <PricingReserveBlock
+          draft={draft}
+          onUpdate={onUpdate}
+          highlightReserveRequired={!pricingValidation.valid && draft.veracityAccepted}
+        />
+      )}
+
+      {isProject && (
+        <div className="bg-white rounded-[18px] p-4 shadow-[0_2px_10px_rgba(15,23,42,0.06)] border border-black/[0.05] space-y-3.5">
+          <div>
+            <span className="inline-block text-[10.5px] font-extrabold uppercase tracking-[0.14em] text-[#009AA6]">
+              Descripción del vehículo
+            </span>
+            <h3 className="text-sm font-extrabold text-[#111315] mt-0.5">
+              Descripción completa del proyecto
+            </h3>
+          </div>
           <div>
             <FieldLabel
               label="Descripción general, estado actual, trabajos pendientes y circunstancias importantes"
@@ -94,6 +128,36 @@ export const FinalReviewStep: React.FC<FinalReviewStepProps> = ({
               className="w-full p-3 rounded-xl bg-[#F6F8FA] border border-black/[0.09] text-sm font-medium text-[#111315] focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#00B5C2]"
             />
           </div>
+
+          {/* Apartado destacado: DEFECTOS CONOCIDOS */}
+          <div className="rounded-2xl bg-[#FFF3E8] border-2 border-[#FF6B00]/80 p-3.5 space-y-2 shadow-[0_4px_14px_rgba(255,107,0,0.12)]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="w-7 h-7 rounded-lg bg-[#FF6B00] text-white flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-4 h-4" strokeWidth={2.5} />
+                </span>
+                <div>
+                  <label className="block text-xs font-extrabold uppercase tracking-wide text-[#9A3412] leading-tight">
+                    Defectos conocidos
+                  </label>
+                  <p className="text-[11px] font-semibold text-[#7C2D12] leading-snug">
+                    Transparencia SHITBID: detalla fallos, óxido, piezas dañadas o faltantes.
+                  </p>
+                </div>
+              </div>
+              <span className="px-2 py-0.5 rounded-md bg-white border border-[#FF6B00]/40 text-[10px] font-extrabold uppercase tracking-wide text-[#C2410C]">
+                Muy visible para pujadores
+              </span>
+            </div>
+            <textarea
+              rows={3}
+              value={draft.descriptionKnownDefects}
+              onChange={(e) => onUpdate({ descriptionKnownDefects: e.target.value })}
+              placeholder="Detalla desperfectos estructurales, mecánicos, corrosión o piezas ausentes..."
+              className="w-full p-3 rounded-xl bg-white border-2 border-[#FF6B00]/40 text-xs font-medium text-[#111315] focus:outline-none focus:border-[#FF6B00] focus:ring-2 focus:ring-[#FF6B00]/20"
+            />
+          </div>
+
           <div>
             <FieldLabel label="Circunstancias importantes para el comprador (transporte, grúa, entrega de piezas...)" />
             <textarea
@@ -217,6 +281,12 @@ export const FinalReviewStep: React.FC<FinalReviewStepProps> = ({
                   alt="Portada del anuncio"
                   className="w-full h-full object-cover"
                 />
+                <span
+                  role="img"
+                  aria-label={`${documentalIndicator.shortLabel}. ${documentalIndicator.description}`}
+                  title={`${documentalIndicator.shortLabel}: ${documentalIndicator.description}`}
+                  className={`absolute top-2.5 left-2.5 w-3.5 h-3.5 rounded-full ${documentalIndicator.dotClass} ring-2 ring-white shadow-[0_2px_6px_rgba(0,0,0,0.45)]`}
+                />
                 {coverPhoto.maskPlate && (
                   <div className="absolute bottom-2 left-1/2 -translate-x-1/2 bg-[#0B0C0E]/90 border border-[#00C2D1] px-2 py-0.5 rounded-[4px]">
                     <span className="font-logo italic font-black text-[9px] text-white">
@@ -253,18 +323,39 @@ export const FinalReviewStep: React.FC<FinalReviewStepProps> = ({
                   {draft.engineName || '—'}
                 </span>
               </div>
-              <div className="rounded-xl bg-[#F6F8FA] p-2.5">
-                <span className="block text-[10px] font-bold text-[#606A73] uppercase">
-                  Documentación (cálculo comprador)
-                </span>
-                <span
-                  className={`inline-block mt-0.5 px-2 py-0.5 rounded-md text-[10px] font-extrabold ${documentalIndicator.badgeClass}`}
-                >
-                  {documentalIndicator.color.toUpperCase()}
-                </span>
-                <span className="block text-[11px] font-bold text-[#111315] mt-0.5 capitalize">
-                  Tráfico: {draft.trafficStatus || '—'}
-                </span>
+              <div className="rounded-xl bg-[#F6F8FA] p-2.5 col-span-2 sm:col-span-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="block text-[10px] font-bold text-[#606A73] uppercase">
+                    Situación legal del vehículo
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-extrabold ${documentalIndicator.badgeClass}`}
+                  >
+                    <span className={`w-2 h-2 rounded-full ${documentalIndicator.dotClass}`} />
+                    {documentalIndicator.color.toUpperCase()}
+                  </span>
+                </div>
+                <div className="mt-1.5 space-y-0.5 text-[10.5px]">
+                  {documentalIndicator.facts.map((fact) => (
+                    <div
+                      key={fact.id}
+                      className="flex items-center justify-between gap-2"
+                    >
+                      <span className="text-[#5B636B]">{fact.label}</span>
+                      <span
+                        className={`font-extrabold ${
+                          fact.status === 'ok'
+                            ? 'text-[#15803D]'
+                            : fact.status === 'warn'
+                            ? 'text-[#C2410C]'
+                            : 'text-[#B91C1C]'
+                        }`}
+                      >
+                        {fact.value}
+                      </span>
+                    </div>
+                  ))}
+                </div>
               </div>
               <div className="rounded-xl bg-[#F6F8FA] p-2.5">
                 <span className="block text-[10px] font-bold text-[#606A73] uppercase">
@@ -273,7 +364,7 @@ export const FinalReviewStep: React.FC<FinalReviewStepProps> = ({
                 <span className="font-extrabold text-[#111315]">
                   {isProject
                     ? `${draft.projectState.starts || '—'} / ${draft.projectState.movesByItself || '—'}`
-                    : `${draft.mileageType === 'desconocido' ? 'Desconocido' : `${draft.mileageKm || '—'} km`} · ITV: ${draft.itvStatus || '—'}`}
+                    : `${draft.mileageType === 'desconocido' ? 'Desconocido' : `${draft.mileageKm || '—'} km`} · ITV: ${formatItvStatus(draft.itvStatus, draft.itvExpiryDate).label}`}
                 </span>
                 {draft.category === 'used' && draft.environmentalLabel && (
                   <span className="block text-[11px] font-bold text-[#007B85] mt-0.5">
@@ -291,6 +382,59 @@ export const FinalReviewStep: React.FC<FinalReviewStepProps> = ({
                     }
                   </span>
                 )}
+              </div>
+
+              {/* Resumen económico antes del envío a revisión */}
+              <div className="rounded-xl bg-[#F4FBFD] border border-[#00B5C2]/30 p-3 col-span-2 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#00B5C2]/20">
+                  <div>
+                    <span className="block text-[10px] font-extrabold text-[#007B85] uppercase tracking-wide">
+                      Precio de salida automático (20 % · público)
+                    </span>
+                    <span className="text-base font-black text-[#009AA6] tabular-nums">
+                      {computedStartingPrice !== null
+                        ? formatEuroAmount(computedStartingPrice)
+                        : 'Pendiente de importe deseado'}
+                    </span>
+                  </div>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#111315] text-[#00C2D1] text-[10px] font-extrabold">
+                    <Lock className="w-3 h-3" />
+                    Automático · No editable
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="block text-[10px] font-bold text-[#5B636B] uppercase">
+                      Cantidad deseada (privada)
+                    </span>
+                    <span className="font-extrabold text-[#111315] tabular-nums">
+                      {parsedExpected !== null
+                        ? formatEuroAmount(parsedExpected)
+                        : 'Sin indicar'}
+                    </span>
+                  </div>
+                  <div className="text-right">
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#5B636B] uppercase">
+                      <Lock className="w-3 h-3 text-[#007B85]" />
+                      Modalidad de reserva (privada)
+                    </span>
+                    <span className="block font-extrabold text-[#111315] tabular-nums">
+                      {draft.reserveChoice === 'with_reserve' ||
+                      (draft.reserveChoice !== 'without_reserve' && draft.hasReservePrice)
+                        ? parsedReserve !== null &&
+                          computedStartingPrice !== null &&
+                          parsedReserve > computedStartingPrice
+                          ? `Reserva privada · ${formatEuroAmount(parsedReserve)}`
+                          : 'Reserva pendiente de importe válido'
+                        : draft.reserveChoice === 'without_reserve'
+                          ? draft.noReserveAccepted
+                            ? 'Sin reserva (aviso aceptado)'
+                            : 'Sin reserva (falta aceptar aviso)'
+                          : 'Sin decidir'}
+                    </span>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -330,7 +474,7 @@ export const FinalReviewStep: React.FC<FinalReviewStepProps> = ({
                 className="px-3 h-8 rounded-lg bg-[#F2F5F8] hover:bg-[#E5EBEF] text-xs font-bold text-[#111315] inline-flex items-center gap-1 cursor-pointer"
               >
                 <Edit3 className="w-3 h-3 text-[#009AA6]" />
-                Editar Motor
+                Editar Motor y vídeo
               </button>
               <button
                 type="button"
@@ -338,7 +482,7 @@ export const FinalReviewStep: React.FC<FinalReviewStepProps> = ({
                 className="px-3 h-8 rounded-lg bg-[#F2F5F8] hover:bg-[#E5EBEF] text-xs font-bold text-[#111315] inline-flex items-center gap-1 cursor-pointer"
               >
                 <Edit3 className="w-3 h-3 text-[#009AA6]" />
-                Editar Vídeo y desc.
+                Editar Precio y desc.
               </button>
             </>
           )}

@@ -7,9 +7,11 @@ interface DemoSessionBarProps {
   verificationStatus: VerificationStatus;
   adminPendingCount: number;
   isAdminActive: boolean;
+  isAdjudicationActive?: boolean;
   onSwitchMode: (authenticated: boolean) => void;
   onChangeVerification: (status: VerificationStatus) => void;
   onOpenAdminReview: () => void;
+  onOpenAdjudications?: () => void;
 }
 
 export const DemoSessionBar: React.FC<DemoSessionBarProps> = ({
@@ -17,9 +19,11 @@ export const DemoSessionBar: React.FC<DemoSessionBarProps> = ({
   verificationStatus,
   adminPendingCount,
   isAdminActive,
+  isAdjudicationActive = false,
   onSwitchMode,
   onChangeVerification,
   onOpenAdminReview,
+  onOpenAdjudications,
 }) => {
   return (
     <div className="w-full bg-white border-b border-black/[0.06]">
@@ -109,18 +113,35 @@ export const DemoSessionBar: React.FC<DemoSessionBarProps> = ({
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={onOpenAdminReview}
-          className={`h-7 px-2.5 rounded-lg text-[11px] font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
-            isAdminActive
-              ? 'bg-[#111315] text-[#00D4E4]'
-              : 'bg-[#E5F9FA] text-[#007B85] hover:bg-[#D2F3F6]'
-          }`}
-        >
-          <ClipboardCheck className="w-3.5 h-3.5" />
-          Revisión Admin ({adminPendingCount})
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onOpenAdminReview}
+            className={`h-7 px-2.5 rounded-lg text-[11px] font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+              isAdminActive
+                ? 'bg-[#111315] text-[#00D4E4]'
+                : 'bg-[#E5F9FA] text-[#007B85] hover:bg-[#D2F3F6]'
+            }`}
+          >
+            <ClipboardCheck className="w-3.5 h-3.5" />
+            Revisión Admin ({adminPendingCount})
+          </button>
+
+          {onOpenAdjudications && (
+            <button
+              type="button"
+              onClick={onOpenAdjudications}
+              className={`h-7 px-2.5 rounded-lg text-[11px] font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                isAdjudicationActive
+                  ? 'bg-[#111315] text-[#00D4E4]'
+                  : 'bg-[#00B5C2]/15 text-[#007B85] hover:bg-[#00B5C2]/25'
+              }`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              Adjudicaciones
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

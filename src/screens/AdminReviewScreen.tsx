@@ -6,6 +6,7 @@ import {
   ClipboardList,
   Edit3,
   FileWarning,
+  Lock,
   ShieldCheck,
 } from 'lucide-react';
 import { AdminReviewStatus, AdminSubmission } from '../types';
@@ -13,11 +14,18 @@ import {
   computeDocumentalStatus,
   evaluatePublishDraft,
 } from '../utils/publishScoring';
+import {
+  calculateStartingPrice,
+  formatEuroAmount,
+  parsePositiveEuroAmount,
+  readPrivatePricingDossier,
+} from '../utils/auctionPricing';
 
 interface AdminReviewScreenProps {
   submissions: AdminSubmission[];
   onUpdateSubmission: (id: string, patch: Partial<AdminSubmission>) => void;
   onOpenSellerCorrection: (submission: AdminSubmission) => void;
+  onOpenAdjudications?: () => void;
   onBackHome: () => void;
 }
 
@@ -51,6 +59,7 @@ export const AdminReviewScreen: React.FC<AdminReviewScreenProps> = ({
   submissions,
   onUpdateSubmission,
   onOpenSellerCorrection,
+  onOpenAdjudications,
   onBackHome,
 }) => {
   const [selectedId, setSelectedId] = useState<string>(
@@ -90,14 +99,6 @@ export const AdminReviewScreen: React.FC<AdminReviewScreenProps> = ({
       : d.category === 'classic'
       ? 'Clásico'
       : 'Proyecto';
-
-  const manualCatalogItems = [
-    d.makeIsManual && `Marca: ${d.make}`,
-    d.modelIsManual && `Modelo: ${d.model}`,
-    d.generationIsManual && `Generación: ${d.generation}`,
-    d.versionIsManual && `Versión: ${d.version}`,
-    d.engineIsManual && `Motorización: ${d.engineName}`,
-  ].filter(Boolean) as string[];
 
   const toggleCheck = (checkId: string) => {
     const nextChecks = selected.verifiedChecks.map((c) =>
@@ -141,6 +142,17 @@ export const AdminReviewScreen: React.FC<AdminReviewScreenProps> = ({
             </p>
           </div>
         </div>
+
+        {onOpenAdjudications && (
+          <button
+            type="button"
+            onClick={onOpenAdjudications}
+            className="h-9 px-3.5 rounded-xl bg-[#0B0C0E] hover:bg-[#23272B] text-[#00C2D1] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+          >
+            <ShieldCheck className="w-3.5 h-3.5" />
+            Ir a Gestión de adjudicación
+          </button>
+        )}
       </div>
 
       {/* Selector de expedientes */}
@@ -245,6 +257,105 @@ export const AdminReviewScreen: React.FC<AdminReviewScreenProps> = ({
               </div>
             </div>
 
+            {/* Expediente económico privado (solo administración autorizada) */}
+            {(() => {
+              const adminAccess = selected.pricingDossier
+                ? readPrivatePricingDossier(selected.pricingDossier, { role: 'admin' })
+                : null;
+              const dossier = adminAccess && adminAccess.allowed ? adminAccess.data : null;
+              const expectedAmount =
+                dossier?.expectedPrice ?? parsePositiveEuroAmount(d.expectedPrice);
+              const startingAmount =
+                dossier?.startingPrice ??
+                (expectedAmount !== null ? calculateStartingPrice(expectedAmount) : null);
+              const hasReserve =
+                dossier !== null
+                  ? dossier.hasReservePrice
+                  : d.reserveChoice === 'with_reserve' ||
+                    (d.reserveChoice !== 'without_reserve' && d.hasReservePrice);
+              const reserveAmount =
+                dossier !== null
+                  ? dossier.reservePrice
+                  : parsePositiveEuroAmount(d.reservePrice);
+              const isLocked = Boolean(
+                dossier?.isAuctionActive || selected.status === 'approved'
+              );
+
+              return (
+                <div className="rounded-xl bg-[#111315] text-white p-3.5 text-xs space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-extrabold text-[#00C2D1] flex items-center gap-1.5 uppercase tracking-wide text-[11px]">
+                      <Lock className="w-3.5 h-3.5" />
+                      Expediente económico privado (solo administración)
+                    </p>
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold ${
+                        isLocked
+                          ? 'bg-[#00B5C2]/20 text-[#00C2D1] border border-[#00C2D1]/40'
+                          : 'bg-white/10 text-white/80'
+                      }`}
+                    >
+                      {isLocked
+                        ? 'Reserva bloqueada · Subasta activa'
+                        : 'Editable hasta activación'}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <div className="rounded-lg bg-white/[0.06] p-2.5">
+                      <span className="block text-[10px] font-bold text-white/60 uppercase">
+                        Importe deseado (privado)
+                      </span>
+                      <span className="text-sm font-extrabold text-white tabular-nums">
+                        {expectedAmount !== null
+                          ? formatEuroAmount(expectedAmount)
+                          : 'No indicado'}
+                      </span>
+                    </div>
+
+                    <div className="rounded-lg bg-white/[0.06] p-2.5">
+                      <span className="block text-[10px] font-bold text-[#00C2D1] uppercase">
+                        Precio salida (20 % auto)
+                      </span>
+                      <span className="text-sm font-black text-[#00C2D1] tabular-nums">
+                        {startingAmount !== null
+                          ? formatEuroAmount(startingAmount)
+                          : '—'}
+                      </span>
+                    </div>
+
+                    <div className="rounded-lg bg-white/[0.06] p-2.5">
+                      <span className="block text-[10px] font-bold text-white/60 uppercase">
+                        Reserva privada
+                      </span>
+                      <span className="text-sm font-extrabold text-white tabular-nums">
+                        {hasReserve
+                          ? reserveAmount !== null
+                            ? formatEuroAmount(reserveAmount)
+                            : 'Sin importe válido'
+                          : 'Sin reserva'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {!hasReserve && (
+                    <p className="text-[11px] text-white/75">
+                      Aceptación de subasta sin reserva:{' '}
+                      <strong className="text-white">
+                        {dossier?.noReserveAccepted || d.noReserveAccepted
+                          ? 'Confirmada por el vendedor'
+                          : 'Pendiente'}
+                      </strong>
+                      {(dossier?.noReserveAcceptedAt || d.noReserveAcceptedAt) &&
+                        ` (${new Date(
+                          dossier?.noReserveAcceptedAt ?? d.noReserveAcceptedAt ?? ''
+                        ).toLocaleString('es-ES')})`}
+                    </p>
+                  )}
+                </div>
+              );
+            })()}
+
             {/* Averías y defectos declarados */}
             <div className="rounded-xl bg-[#FEF2F2]/65 border border-[#EF4444]/20 p-3 text-xs space-y-1">
               <p className="font-extrabold text-[#7F1D1D] flex items-center gap-1.5">
@@ -290,16 +401,6 @@ export const AdminReviewScreen: React.FC<AdminReviewScreenProps> = ({
                 <p className="text-[#606A73]">Ningún campo marcado como desconocido.</p>
               )}
             </div>
-
-            {/* Entradas manuales de catálogo pendientes */}
-            {manualCatalogItems.length > 0 && (
-              <div className="rounded-xl bg-[#FEF3C7]/75 border border-[#F59E0B]/40 p-3 text-xs space-y-1">
-                <p className="font-extrabold text-[#78350F]">
-                  Entradas manuales de catálogo pendientes de revisión:
-                </p>
-                <p className="text-[#78350F]">{manualCatalogItems.join(' · ')}</p>
-              </div>
-            )}
 
             {/* Declaración de veracidad registrada */}
             <div className="rounded-xl bg-[#ECFDF5] border border-[#10B981]/30 p-3 text-xs text-[#065F46] space-y-0.5">

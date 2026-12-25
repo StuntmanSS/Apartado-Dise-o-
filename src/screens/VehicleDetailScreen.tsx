@@ -13,6 +13,7 @@ import {
   Lock,
   MapPin,
   Maximize2,
+  Share2,
   ShieldCheck,
   User,
   X,
@@ -20,10 +21,10 @@ import {
 import { PublishDraft, Vehicle } from '../types';
 import { formatCountdown, formatEuro, isCountdownUrgent } from '../data/vehicles';
 import { PendingDesignNotice } from '../components/PendingDesignNotice';
+import { ShareVehicleModal } from '../components/ShareVehicleModal';
 import { VehicleInspectionBlueprints } from '../components/VehicleInspectionBlueprints';
 import {
   formatCategoryLabel,
-  formatDocumentalStatus,
   formatEnvironmentalLabel,
   formatFuelLabel,
   formatInteriorState,
@@ -36,7 +37,9 @@ import {
   formatTrafficStatus,
   formatTransmissionLabel,
   formatYesNoUnknown,
+  resolveEffectiveItvStatus,
 } from '../utils/listingFormatters';
+import { computeDocumentalStatus } from '../utils/publishScoring';
 
 interface VehicleDetailScreenProps {
   vehicle: Vehicle;
@@ -209,6 +212,7 @@ export const VehicleDetailScreen: React.FC<VehicleDetailScreenProps> = ({
   const [activeCategory, setActiveCategory] = useState<GalleryCategory>('exterior');
   const [activePhotoIndex, setActivePhotoIndex] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [showShareModal, setShowShareModal] = useState(false);
   const carouselRef = useRef<HTMLDivElement | null>(null);
 
   const draft = vehicle.listingDraft;
@@ -252,6 +256,7 @@ export const VehicleDetailScreen: React.FC<VehicleDetailScreenProps> = ({
     setActiveCategory('exterior');
     setActivePhotoIndex(0);
     setLightboxOpen(false);
+    setShowShareModal(false);
     setImageError(false);
     if (carouselRef.current) {
       carouselRef.current.scrollTo({ left: 0, behavior: 'auto' });
@@ -383,9 +388,9 @@ export const VehicleDetailScreen: React.FC<VehicleDetailScreenProps> = ({
           <button
             type="button"
             onClick={onBidClick}
-            className="mt-4 w-full h-12 rounded-xl bg-[#111315] hover:bg-[#23272B] active:scale-[0.985] text-white font-extrabold text-sm tracking-wide flex items-center justify-center gap-2 transition-all cursor-pointer"
+            className="mt-4 w-full h-12 rounded-xl bg-[#00B5C2] hover:bg-[#00A4B0] active:scale-[0.985] text-white font-extrabold text-sm tracking-wide flex items-center justify-center gap-2 shadow-[0_6px_16px_rgba(0,181,194,0.28)] transition-all cursor-pointer"
           >
-            <Gavel className="w-4 h-4 text-[#00C2D1]" strokeWidth={2.4} />
+            <Gavel className="w-4 h-4 text-white" strokeWidth={2.4} />
             Pujar por este vehículo
           </button>
         </div>
@@ -403,7 +408,7 @@ export const VehicleDetailScreen: React.FC<VehicleDetailScreenProps> = ({
   // ============================================================================
   // FICHA PÚBLICA COMPLETA DE SOLO LECTURA (COMPRADORES Y USUARIOS)
   // ============================================================================
-  const docStatus = formatDocumentalStatus(draft.documentalStatus);
+  const docIndicator = computeDocumentalStatus(draft);
   const itvInfo = formatItvStatus(draft.itvStatus, draft.itvExpiryDate);
 
   const categoryTabs: { id: GalleryCategory; label: string; count: number }[] = [
@@ -763,33 +768,92 @@ export const VehicleDetailScreen: React.FC<VehicleDetailScreenProps> = ({
           <button
             type="button"
             onClick={onBidClick}
-            className="w-full h-12 px-4 rounded-xl bg-[#111315] hover:bg-[#23272B] active:scale-[0.985] text-white font-extrabold text-sm tracking-wide flex items-center justify-center gap-2 transition-all cursor-pointer"
+            className="w-full h-12 px-4 rounded-xl bg-[#00B5C2] hover:bg-[#00A4B0] active:scale-[0.985] text-white font-extrabold text-sm tracking-wide flex items-center justify-center gap-2 shadow-[0_6px_16px_rgba(0,181,194,0.28)] transition-all cursor-pointer"
           >
-            <Gavel className="w-4 h-4 text-[#00C2D1]" strokeWidth={2.4} />
+            <Gavel className="w-4 h-4 text-white" strokeWidth={2.4} />
             Pujar por este vehículo
           </button>
         )}
 
-        <button
-          type="button"
-          onClick={() => onToggleFavorite(vehicle.id)}
-          aria-pressed={isFavorite}
-          className="w-full h-10 px-4 rounded-xl bg-[#F4F6F8] hover:bg-[#E9EEF2] text-[#111315] font-bold text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer"
-        >
-          <Heart
-            className={`w-4 h-4 ${
-              isFavorite ? 'fill-[#00B5C2] text-[#00B5C2]' : 'text-[#4B535C]'
-            }`}
-          />
-          {isFavorite ? 'Guardado en favoritos' : 'Guardar en favoritos'}
-        </button>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => onToggleFavorite(vehicle.id)}
+            aria-pressed={isFavorite}
+            className="w-full h-10 px-3 rounded-xl bg-[#F4F6F8] hover:bg-[#E9EEF2] text-[#111315] font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <Heart
+              className={`w-4 h-4 shrink-0 ${
+                isFavorite ? 'fill-[#00B5C2] text-[#00B5C2]' : 'text-[#4B535C]'
+              }`}
+            />
+            <span className="truncate">
+              {isFavorite ? 'En favoritos' : 'Favoritos'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowShareModal(true)}
+            className="w-full h-10 px-3 rounded-xl bg-[#F4F6F8] hover:bg-[#E9EEF2] text-[#111315] font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <Share2 className="w-4 h-4 text-[#009AA6] shrink-0" strokeWidth={2.3} />
+            <span className="truncate">Compartir</span>
+          </button>
+        </div>
       </div>
 
       {/* Resumen rápido verificable para el comprador */}
       <div className="pt-3 border-t border-black/[0.06] space-y-2 text-xs text-[#3D454D]">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[#5B636B]">Documentación</span>
-          <ToneText tone={docStatus.tone} text={docStatus.label.split(' · ')[0]} />
+        <div className="space-y-2 pb-1">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-bold text-[#111315]">
+              Situación legal del vehículo
+            </span>
+            <span className="inline-flex items-center gap-1.5 font-extrabold shrink-0">
+              <span
+                aria-hidden="true"
+                className={`w-2.5 h-2.5 rounded-full ${docIndicator.dotClass} shrink-0`}
+              />
+              <span
+                className={
+                  docIndicator.tone === 'ok'
+                    ? 'text-[#15803D]'
+                    : docIndicator.tone === 'warn'
+                    ? 'text-[#C2410C]'
+                    : 'text-[#B91C1C]'
+                }
+              >
+                {docIndicator.color === 'verde'
+                  ? 'Verde'
+                  : docIndicator.color === 'naranja'
+                  ? 'Naranja'
+                  : 'Rojo'}
+              </span>
+            </span>
+          </div>
+
+          <div className="rounded-xl bg-[#F8FAFB] border border-black/[0.06] px-3 py-2 space-y-1 text-[11.5px]">
+            {docIndicator.facts.map((fact) => (
+              <div
+                key={fact.id}
+                className="flex items-center justify-between gap-2"
+              >
+                <span className="text-[#5B636B]">{fact.label}</span>
+                <span
+                  className={`font-extrabold text-right ${
+                    fact.status === 'ok'
+                      ? 'text-[#15803D]'
+                      : fact.status === 'warn'
+                      ? 'text-[#C2410C]'
+                      : 'text-[#B91C1C]'
+                  }`}
+                >
+                  {fact.value}
+                </span>
+              </div>
+            ))}
+          </div>
         </div>
         <div className="flex items-center justify-between gap-2">
           <span className="text-[#5B636B]">ITV</span>
@@ -904,7 +968,17 @@ export const VehicleDetailScreen: React.FC<VehicleDetailScreenProps> = ({
                 </div>
               )}
 
-              {/* Controles superior derecho: ampliar + favorito */}
+              {/* Círculo de situación documental y tráfico sobre la foto portada */}
+              {activeCategory === 'exterior' && activePhotoIndex === 0 && (
+                <span
+                  role="img"
+                  aria-label={`${docIndicator.shortLabel}. ${docIndicator.description}`}
+                  title={`${docIndicator.shortLabel}: ${docIndicator.description}`}
+                  className={`absolute top-3.5 left-3.5 z-10 w-4 h-4 rounded-full ${docIndicator.dotClass} ring-2 ring-white shadow-[0_2px_8px_rgba(0,0,0,0.45)]`}
+                />
+              )}
+
+              {/* Controles superior derecho: ampliar + compartir + favorito */}
               <div className="absolute top-3 right-3 flex items-center gap-2 z-10">
                 {currentPhoto && (
                   <button
@@ -916,6 +990,14 @@ export const VehicleDetailScreen: React.FC<VehicleDetailScreenProps> = ({
                     <Maximize2 className="w-4 h-4" />
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={() => setShowShareModal(true)}
+                  aria-label={`Compartir ${vehicle.name}`}
+                  className="w-10 h-10 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-xs text-white flex items-center justify-center cursor-pointer active:scale-90 transition-all"
+                >
+                  <Share2 className="w-4 h-4" strokeWidth={2.3} />
+                </button>
                 <button
                   type="button"
                   onClick={() => onToggleFavorite(vehicle.id)}
@@ -1032,7 +1114,11 @@ export const VehicleDetailScreen: React.FC<VehicleDetailScreenProps> = ({
               },
               {
                 label: 'ITV',
-                value: draft.itvStatus === 'en_vigor' ? 'En vigor' : itvInfo.label,
+                value:
+                  resolveEffectiveItvStatus(draft.itvStatus, draft.itvExpiryDate) ===
+                  'en_vigor'
+                    ? 'En vigor'
+                    : itvInfo.label,
               },
             ].map((item) => (
               <div key={item.label} className="bg-white px-3.5 py-3">
@@ -1251,11 +1337,124 @@ export const VehicleDetailScreen: React.FC<VehicleDetailScreenProps> = ({
               Documentación, ITV y situación administrativa
             </h2>
 
+            {/* Situación legal del vehículo: color asignado y sus 5 variables */}
+            <div
+              className={`rounded-2xl border p-4 space-y-3 ${docIndicator.cardClass}`}
+            >
+              <div className="flex items-center justify-between gap-2.5 flex-wrap">
+                <div className="flex items-center gap-2.5">
+                  <span
+                    aria-hidden="true"
+                    className={`w-4 h-4 rounded-full ${docIndicator.dotClass} ring-2 ring-white shadow-xs shrink-0`}
+                  />
+                  <div>
+                    <h3 className="text-sm sm:text-[15px] font-extrabold leading-tight">
+                      Situación legal del vehículo · Color{' '}
+                      {docIndicator.color.toUpperCase()}
+                    </h3>
+                    <p className="text-[11px] font-bold opacity-85 mt-0.5">
+                      {docIndicator.color === 'verde'
+                        ? 'Todo favorable para circular'
+                        : docIndicator.color === 'naranja'
+                        ? 'Incapacitante leve para circular'
+                        : 'Incapacitante para circular'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <p className="text-xs sm:text-[13px] font-semibold leading-relaxed">
+                {docIndicator.description}
+              </p>
+
+              {/* Las 5 variables de la situación legal del vehículo */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                {docIndicator.facts.map((fact) => (
+                  <div
+                    key={fact.id}
+                    className="rounded-xl bg-white/90 border border-black/[0.06] px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      {fact.status === 'ok' ? (
+                        <CheckCircle2 className="w-4 h-4 text-[#15803D] shrink-0" />
+                      ) : fact.status === 'warn' ? (
+                        <AlertTriangle className="w-4 h-4 text-[#C2410C] shrink-0" />
+                      ) : (
+                        <X className="w-4 h-4 text-[#B91C1C] shrink-0" strokeWidth={2.8} />
+                      )}
+                      <span className="font-bold text-[#3D454D] truncate">
+                        {fact.label}
+                      </span>
+                    </div>
+                    <span
+                      className={`font-extrabold shrink-0 ${
+                        fact.status === 'ok'
+                          ? 'text-[#15803D]'
+                          : fact.status === 'warn'
+                          ? 'text-[#C2410C]'
+                          : 'text-[#B91C1C]'
+                      }`}
+                    >
+                      {fact.value}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
             <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 text-sm">
               <div className="py-2.5 border-b border-black/[0.06] flex items-center justify-between gap-3">
-                <dt className="text-[#5B636B] font-medium">Estado documental</dt>
+                <dt className="text-[#5B636B] font-medium">Ficha técnica</dt>
                 <dd className="text-right">
-                  <ToneText tone={docStatus.tone} text={docStatus.label} />
+                  <ToneText
+                    tone={
+                      draft.fichaTecnica === 'si'
+                        ? 'ok'
+                        : draft.fichaTecnica === 'no'
+                        ? 'bad'
+                        : 'warn'
+                    }
+                    text={formatYesNoUnknown(draft.fichaTecnica)}
+                  />
+                </dd>
+              </div>
+              <div className="py-2.5 border-b border-black/[0.06] flex items-center justify-between gap-3">
+                <dt className="text-[#5B636B] font-medium">Permiso de circulación</dt>
+                <dd className="text-right">
+                  <ToneText
+                    tone={
+                      draft.permisoCirculacion === 'si'
+                        ? 'ok'
+                        : draft.permisoCirculacion === 'no'
+                        ? 'bad'
+                        : 'warn'
+                    }
+                    text={formatYesNoUnknown(draft.permisoCirculacion)}
+                  />
+                </dd>
+              </div>
+              <div className="py-2.5 border-b border-black/[0.06] flex items-center justify-between gap-3">
+                <dt className="text-[#5B636B] font-medium">Situación en Tráfico (DGT)</dt>
+                <dd className="text-right">
+                  <ToneText
+                    tone={
+                      draft.trafficStatus === 'alta'
+                        ? 'ok'
+                        : draft.trafficStatus === 'baja_temporal'
+                        ? 'warn'
+                        : 'bad'
+                    }
+                    text={formatTrafficStatus(draft.trafficStatus)}
+                  />
+                </dd>
+              </div>
+              <div className="py-2.5 border-b border-black/[0.06] flex items-center justify-between gap-3">
+                <dt className="text-[#5B636B] font-medium">Seguro en vigor</dt>
+                <dd className="text-right">
+                  <ToneText
+                    tone={draft.insuranceStatus === 'si' ? 'ok' : 'warn'}
+                    text={formatYesNoUnknown(draft.insuranceStatus)}
+                  />
                 </dd>
               </div>
               <div className="py-2.5 border-b border-black/[0.06] flex items-center justify-between gap-3">
@@ -1264,36 +1463,12 @@ export const VehicleDetailScreen: React.FC<VehicleDetailScreenProps> = ({
                   <ToneText tone={itvInfo.tone} text={itvInfo.label} />
                 </dd>
               </div>
-              <div className="py-2.5 border-b border-black/[0.06] flex items-center justify-between gap-3">
-                <dt className="text-[#5B636B] font-medium">Ficha técnica</dt>
-                <dd className="font-bold text-[#111315]">
-                  {formatYesNoUnknown(draft.fichaTecnica)}
-                </dd>
-              </div>
-              <div className="py-2.5 border-b border-black/[0.06] flex items-center justify-between gap-3">
-                <dt className="text-[#5B636B] font-medium">Permiso de circulación</dt>
-                <dd className="font-bold text-[#111315]">
-                  {formatYesNoUnknown(draft.permisoCirculacion)}
-                </dd>
-              </div>
-              <div className="py-2.5 border-b border-black/[0.06] flex items-center justify-between gap-3">
-                <dt className="text-[#5B636B] font-medium">Situación en Tráfico</dt>
-                <dd className="font-bold text-[#111315] text-right">
-                  {formatTrafficStatus(draft.trafficStatus)}
-                </dd>
-              </div>
-              <div className="py-2.5 border-b border-black/[0.06] flex items-center justify-between gap-3">
-                <dt className="text-[#5B636B] font-medium">Seguro en vigor</dt>
-                <dd className="font-bold text-[#111315]">
-                  {formatYesNoUnknown(draft.insuranceStatus)}
-                </dd>
-              </div>
               {draft.category === 'used' && draft.environmentalLabel && (
-                <div className="py-2.5 border-b border-black/[0.06] flex items-center justify-between gap-3 sm:col-span-2">
+                <div className="py-2.5 border-b border-black/[0.06] flex items-center justify-between gap-3">
                   <dt className="text-[#5B636B] font-medium">
                     Etiqueta ambiental DGT
                   </dt>
-                  <dd className="font-bold text-[#111315]">
+                  <dd className="font-bold text-[#111315] text-right">
                     {formatEnvironmentalLabel(draft.environmentalLabel)}
                   </dd>
                 </div>
@@ -1635,6 +1810,14 @@ export const VehicleDetailScreen: React.FC<VehicleDetailScreenProps> = ({
             )}
           </div>
         </div>
+      )}
+
+      {/* Modal de compartir subasta (enlace directo, WhatsApp, Instagram, Telegram y menú nativo) */}
+      {showShareModal && (
+        <ShareVehicleModal
+          vehicle={vehicle}
+          onClose={() => setShowShareModal(false)}
+        />
       )}
     </section>
   );

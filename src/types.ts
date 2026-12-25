@@ -3,9 +3,12 @@ export type ScreenId =
   | 'favorites'
   | 'publish'
   | 'publish-category'
+  | 'publish-intro'
   | 'publish-wizard'
   | 'publish-submitted'
   | 'admin-review'
+  | 'admin-adjudications'
+  | 'receipt-upload-portal'
   | 'bids'
   | 'profile'
   | 'search'
@@ -33,6 +36,7 @@ export interface Vehicle {
   auctionStatus?: 'live' | 'upcoming';
   startsInSeconds?: number;
   currentBid: number;
+  startingPrice?: number;
   initialRemainingSeconds: number;
   imageUrl: string;
   imageAlt: string;
@@ -100,6 +104,8 @@ export interface PublishDraft {
   currentStep: number;
   updatedAt: string;
   correctionFromAdmin?: string;
+  sellerIntroCompleted?: boolean;
+  sellerIntroStep?: 1 | 2 | 3 | 4;
 
   // 4.1 & 4.2 Identificación y catálogo
   catalogYearFilter: string;
@@ -337,6 +343,15 @@ export interface PublishDraft {
   descriptionBuyerCircumstances: string;
   descriptionAdditionalNotes: string;
 
+  // Importe esperado (privado), precio de salida automático (20 %) y reserva privada
+  expectedPrice: string;
+  calculatedStartingPrice?: number | null;
+  reserveChoice?: '' | 'with_reserve' | 'without_reserve';
+  hasReservePrice: boolean;
+  reservePrice: string;
+  noReserveAccepted?: boolean;
+  noReserveAcceptedAt?: string | null;
+
   // Específico de Proyecto
   projectPhotos: UploadedPhoto[];
   projectState: ProjectStateData;
@@ -348,9 +363,24 @@ export interface PublishDraft {
   veracityDigest: string;
 }
 
+export interface PrivatePricingDossier {
+  expectedPrice: number;
+  startingPrice: number;
+  reserveChoice: 'with_reserve' | 'without_reserve';
+  hasReservePrice: boolean;
+  reservePrice: number | null;
+  noReserveAccepted: boolean;
+  noReserveAcceptedAt: string | null;
+  sellerEmail: string;
+  category: PublishCategory;
+  isAuctionActive: boolean;
+  lockedAt: string | null;
+}
+
 export interface AdminSubmission {
   id: string;
   draft: PublishDraft;
+  pricingDossier?: PrivatePricingDossier;
   status: AdminReviewStatus;
   submittedByEmail: string;
   submittedByName: string;
