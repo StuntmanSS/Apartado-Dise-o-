@@ -104,6 +104,9 @@ export const BottomNav: React.FC<BottomNavProps> = ({
     if (tab === 'home') {
       return activeScreen === 'home';
     }
+    if (tab === 'favorites') {
+      return activeScreen === 'favorites' || activeScreen === 'discover-match';
+    }
     if (tab === 'publish') {
       return (
         activeScreen === 'publish' ||

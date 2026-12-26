@@ -1000,14 +1000,18 @@ export function evaluateAuctionClosureForAdjudication(
 }
 
 /**
- * Elimina todos los campos privados de reserva de un borrador antes de exponerlo en vistas públicas
- * (portada, tarjetas, filtros, búsqueda, ficha pública del vehículo o respuestas para compradores).
- * Conserva únicamente datos públicos (orientativePrice y calculatedStartingPrice).
+ * Elimina todos los campos privados de reserva, así como el precio orientativo SHITBID
+ * y el precio de salida calculado (20 %), antes de exponer un borrador en vistas públicas
+ * (portada, tarjetas, filtros, búsqueda, Match o ficha individual del vehículo).
+ * Los cálculos internos conservan sus datos originales sin alteraciones.
  */
 export function sanitizeDraftForPublicView(draft: PublishDraft): PublishDraft {
   return {
     ...draft,
     expectedPrice: '',
+    orientativePrice: null,
+    orientativePriceSource: undefined,
+    calculatedStartingPrice: null,
     reserveChoice: undefined,
     hasReservePrice: false,
     reservePrice: '',
@@ -1019,20 +1023,20 @@ export function sanitizeDraftForPublicView(draft: PublishDraft): PublishDraft {
 }
 
 /**
- * Proyección pública segura de un vehículo para compradores:
- * conserva orientativePrice, startingPrice, currentBid y finalPrice, y purga cualquier dato de reserva.
+ * Proyección pública de un vehículo para vistas y props de portada/listados/ficha individual:
+ * conserva currentBid y finalPrice, y purga orientativePrice, startingPrice y cualquier dato de reserva.
+ * Nota arquitectónica: en esta SPA sin backend los valores internos permanecen en el catálogo interno
+ * y en los módulos de cálculo/publicación/revisión; en producción deberán servirse solo en backend privado.
  */
 export function sanitizeVehicleForPublicView(vehicle: Vehicle): Vehicle {
-  const safeStartingPrice =
-    typeof vehicle.startingPrice === 'number' && vehicle.startingPrice > 0
-      ? roundToEuroCents(vehicle.startingPrice)
-      : typeof vehicle.orientativePrice === 'number' && vehicle.orientativePrice > 0
-      ? calculateStartingPrice(vehicle.orientativePrice) ?? undefined
-      : undefined;
+  const {
+    orientativePrice: _removedOrientativePrice,
+    startingPrice: _removedStartingPrice,
+    ...publicBase
+  } = vehicle;
 
   return {
-    ...vehicle,
-    startingPrice: safeStartingPrice,
+    ...publicBase,
     listingDraft: vehicle.listingDraft
       ? sanitizeDraftForPublicView(vehicle.listingDraft)
       : undefined,

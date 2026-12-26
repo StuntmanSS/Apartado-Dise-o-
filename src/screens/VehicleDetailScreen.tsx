@@ -40,13 +40,22 @@ import {
   resolveEffectiveItvStatus,
 } from '../utils/listingFormatters';
 import { computeDocumentalStatus } from '../utils/publishScoring';
+import {
+  computeSafeScrollTargetY,
+  doesScrollIntentMatchButton,
+  findVisibleDetailBidButton,
+  measureViewportObstructions,
+  PendingBidScrollIntent,
+} from '../utils/bidShortcutNavigation';
 
 interface VehicleDetailScreenProps {
   vehicle: Vehicle;
   remainingSeconds: number;
   isFavorite: boolean;
+  pendingBidScrollIntent?: PendingBidScrollIntent | null;
+  onBidScrollHandled?: (requestId: number) => void;
   onToggleFavorite: (vehicleId: string) => void;
-  onBidClick: () => void;
+  onBidClick: (vehicleId: string) => void;
   onBack: () => void;
   onBackHome: () => void;
 }
@@ -203,6 +212,8 @@ export const VehicleDetailScreen: React.FC<VehicleDetailScreenProps> = ({
   vehicle,
   remainingSeconds,
   isFavorite,
+  pendingBidScrollIntent = null,
+  onBidScrollHandled,
   onToggleFavorite,
   onBidClick,
   onBack,
@@ -214,8 +225,13 @@ export const VehicleDetailScreen: React.FC<VehicleDetailScreenProps> = ({
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
   const carouselRef = useRef<HTMLDivElement | null>(null);
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const lastConsumedScrollRequestIdRef = useRef<number>(0);
 
   const draft = vehicle.listingDraft;
+  const isAuctionEnded =
+    vehicle.auctionStatus !== 'upcoming' &&
+    (!Number.isFinite(remainingSeconds) || remainingSeconds <= 0);
 
   const allPhotos = useMemo(
     () => (draft ? buildGalleryFromDraft(vehicle, draft) : []),
@@ -293,12 +309,103 @@ export const VehicleDetailScreen: React.FC<VehicleDetailScreenProps> = ({
     return () => window.removeEventListener('keydown', handleKey);
   }, [lightboxOpen, filteredPhotos.length, activePhotoIndex, scrollCarouselTo]);
 
+  // Desplazamiento automático robusto hasta el botón real «Pujar por este vehículo»
+  // Solo se ejecuta cuando el botón existe, está visible en pantalla y coincide con vehicle.id.
+  // Se cancela automáticamente si el usuario navega fuera o cambia el vehículo antes de completarse.
+  useEffect(() => {
+    if (!pendingBidScrollIntent) return;
+    if (pendingBidScrollIntent.vehicleId !== vehicle.id) return;
+    if (
+      pendingBidScrollIntent.requestId <= lastConsumedScrollRequestIdRef.current
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    let rafId: number | null = null;
+    let settleRafId: number | null = null;
+    let attempts = 0;
+    const MAX_ANIMATION_FRAMES = 30;
+
+    const tryScrollToRealBidButton = () => {
+      if (cancelled) return;
+      attempts += 1;
+
+      const button = findVisibleDetailBidButton(
+        sectionRef.current,
+        pendingBidScrollIntent.vehicleId
+      );
+
+      if (
+        button &&
+        doesScrollIntentMatchButton({
+          intent: pendingBidScrollIntent,
+          activeVehicleId: vehicle.id,
+          buttonVehicleId: button.dataset.bidVehicleId,
+          isButtonVisible: true,
+          lastConsumedRequestId: lastConsumedScrollRequestIdRef.current,
+        })
+      ) {
+        // Esperar un frame de pintura adicional para que el layout finalice antes de medir
+        settleRafId = window.requestAnimationFrame(() => {
+          if (cancelled) return;
+          const liveButton = findVisibleDetailBidButton(
+            sectionRef.current,
+            pendingBidScrollIntent.vehicleId
+          );
+          if (!liveButton) return;
+
+          const rect = liveButton.getBoundingClientRect();
+          const { topObstructionPx, bottomObstructionPx } =
+            measureViewportObstructions();
+          const { targetScrollY } = computeSafeScrollTargetY({
+            elementTopInViewport: rect.top,
+            elementHeight: rect.height,
+            currentScrollY: window.scrollY,
+            viewportHeight: window.innerHeight,
+            documentScrollHeight: document.documentElement.scrollHeight,
+            topObstructionPx,
+            bottomObstructionPx,
+          });
+
+          const prefersReducedMotion =
+            typeof window.matchMedia === 'function' &&
+            window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+          lastConsumedScrollRequestIdRef.current =
+            pendingBidScrollIntent.requestId;
+          window.scrollTo({
+            top: targetScrollY,
+            behavior: prefersReducedMotion ? 'auto' : 'smooth',
+          });
+          onBidScrollHandled?.(pendingBidScrollIntent.requestId);
+        });
+        return;
+      }
+
+      if (attempts < MAX_ANIMATION_FRAMES) {
+        rafId = window.requestAnimationFrame(tryScrollToRealBidButton);
+      } else {
+        onBidScrollHandled?.(pendingBidScrollIntent.requestId);
+      }
+    };
+
+    rafId = window.requestAnimationFrame(tryScrollToRealBidButton);
+
+    return () => {
+      cancelled = true;
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      if (settleRafId !== null) window.cancelAnimationFrame(settleRafId);
+    };
+  }, [pendingBidScrollIntent, vehicle.id, onBidScrollHandled]);
+
   const urgent = isCountdownUrgent(remainingSeconds);
 
   // Vista provisional para los demás anuncios sin ficha completa todavía
   if (!draft) {
     return (
       <section
+        ref={sectionRef}
         aria-label={`Ficha provisional de ${vehicle.name}`}
         className="py-3 sm:py-5 max-w-2xl mx-auto"
       >
@@ -361,19 +468,24 @@ export const VehicleDetailScreen: React.FC<VehicleDetailScreenProps> = ({
           <div className="mt-4 grid grid-cols-2 gap-3 items-stretch">
             <div className="rounded-[16px] bg-[#F5F7F9] px-4 py-3 flex flex-col justify-center">
               <span className="text-[11px] font-bold text-[#4B535C] tracking-tight">
-                {vehicle.auctionStatus === 'upcoming'
-                  ? 'Precio de salida'
-                  : 'Puja actual'}
+                Puja actual
               </span>
               <span className="mt-1 text-2xl sm:text-3xl font-extrabold text-[#00A8B5] tabular-nums leading-none">
-                {formatEuro(vehicle.currentBid)}
+                {vehicle.auctionStatus === 'upcoming'
+                  ? '—'
+                  : formatEuro(vehicle.currentBid)}
               </span>
-              {typeof vehicle.startingPrice === 'number' &&
-                vehicle.auctionStatus !== 'upcoming' && (
+              {vehicle.auctionStatus === 'upcoming' ? (
+                <span className="mt-1 text-[11px] font-semibold text-[#B45309]">
+                  Apertura programada
+                </span>
+              ) : (
+                typeof vehicle.bidCount === 'number' && (
                   <span className="mt-1 text-[11px] font-semibold text-[#5B636B] tabular-nums">
-                    Salida: {formatEuro(vehicle.startingPrice)}
+                    {vehicle.bidCount} pujas registradas
                   </span>
-                )}
+                )
+              )}
             </div>
 
             <div className="rounded-[16px] bg-[#D7F5F7] px-3.5 py-3 flex flex-col items-center justify-center">
@@ -393,39 +505,34 @@ export const VehicleDetailScreen: React.FC<VehicleDetailScreenProps> = ({
             </div>
           </div>
 
-          {(typeof vehicle.startingPrice === 'number' ||
-            typeof vehicle.orientativePrice === 'number') && (
-            <div className="mt-2.5 rounded-[14px] bg-[#F8FAFB] border border-black/[0.06] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-              {typeof vehicle.startingPrice === 'number' && (
-                <div>
-                  <span className="block text-[10px] font-bold text-[#5B636B] uppercase">
-                    Precio de salida (20 %)
-                  </span>
-                  <span className="font-extrabold text-[#111315] tabular-nums">
-                    {formatEuro(vehicle.startingPrice)}
-                  </span>
-                </div>
-              )}
-              {typeof vehicle.orientativePrice === 'number' && (
-                <div className="text-right">
-                  <span className="block text-[10px] font-bold text-[#5B636B] uppercase">
-                    Orientativo SHITBID (ref.)
-                  </span>
-                  <span className="font-extrabold text-[#111315] tabular-nums">
-                    {formatEuro(vehicle.orientativePrice)}
-                  </span>
-                </div>
-              )}
-            </div>
-          )}
-
           <button
             type="button"
-            onClick={onBidClick}
-            className="mt-4 w-full h-12 rounded-xl bg-[#00B5C2] hover:bg-[#00A4B0] active:scale-[0.985] text-white font-extrabold text-sm tracking-wide flex items-center justify-center gap-2 shadow-[0_6px_16px_rgba(0,181,194,0.28)] transition-all cursor-pointer"
+            data-bid-cta="true"
+            data-bid-vehicle-id={vehicle.id}
+            disabled={vehicle.auctionStatus === 'upcoming' || isAuctionEnded}
+            onClick={() => {
+              if (vehicle.auctionStatus === 'upcoming' || isAuctionEnded) return;
+              onBidClick(vehicle.id);
+            }}
+            className={`mt-4 w-full h-12 rounded-xl font-extrabold text-sm tracking-wide flex items-center justify-center gap-2 transition-all ${
+              vehicle.auctionStatus === 'upcoming' || isAuctionEnded
+                ? 'bg-[#E5EAEF] text-[#7A848E] cursor-not-allowed'
+                : 'bg-[#00B5C2] hover:bg-[#00A4B0] active:scale-[0.985] text-white shadow-[0_6px_16px_rgba(0,181,194,0.28)] cursor-pointer'
+            }`}
           >
-            <Gavel className="w-4 h-4 text-white" strokeWidth={2.4} />
-            Pujar por este vehículo
+            <Gavel
+              className={`w-4 h-4 ${
+                vehicle.auctionStatus === 'upcoming' || isAuctionEnded
+                  ? 'text-[#7A848E]'
+                  : 'text-white'
+              }`}
+              strokeWidth={2.4}
+            />
+            {isAuctionEnded
+              ? 'Subasta finalizada'
+              : vehicle.auctionStatus === 'upcoming'
+              ? 'Subasta programada'
+              : 'Pujar por este vehículo'}
           </button>
         </div>
 
@@ -731,16 +838,16 @@ export const VehicleDetailScreen: React.FC<VehicleDetailScreenProps> = ({
         )}
       </div>
 
-      {/* Puja actual (o de salida) + cuenta atrás en tiempo real */}
+      {/* Puja actual + cuenta atrás en tiempo real (sin exponer precio orientativo ni precio de salida) */}
       <div className="grid grid-cols-2 gap-2.5 items-stretch pt-1 border-t border-black/[0.06]">
         <div className="rounded-[14px] bg-[#F5F7F9] px-3.5 py-3 flex flex-col justify-center">
           <span className="text-[11px] font-bold text-[#5B636B]">
-            {vehicle.auctionStatus === 'upcoming'
-              ? 'Precio de salida'
-              : 'Puja actual'}
+            Puja actual
           </span>
           <span className="mt-1 text-2xl font-extrabold text-[#00A8B5] tabular-nums leading-none">
-            {formatEuro(vehicle.currentBid)}
+            {vehicle.auctionStatus === 'upcoming'
+              ? '—'
+              : formatEuro(vehicle.currentBid)}
           </span>
           {vehicle.auctionStatus === 'upcoming' ? (
             <span className="mt-1 text-[11px] font-semibold text-[#B45309]">
@@ -791,33 +898,6 @@ export const VehicleDetailScreen: React.FC<VehicleDetailScreenProps> = ({
         </div>
       </div>
 
-      {/* Referencia pública de precio de salida (20 %) y estimación orientativa SHITBID (sin datos de reserva) */}
-      {(typeof vehicle.startingPrice === 'number' ||
-        typeof vehicle.orientativePrice === 'number') && (
-        <div className="rounded-[12px] bg-[#F8FAFB] border border-black/[0.06] px-3 py-2 flex items-center justify-between gap-2 text-[11px]">
-          {typeof vehicle.startingPrice === 'number' && (
-            <div>
-              <span className="block text-[10px] font-bold text-[#5B636B]">
-                Precio de salida (20 %)
-              </span>
-              <span className="font-extrabold text-[#111315] tabular-nums">
-                {formatEuro(vehicle.startingPrice)}
-              </span>
-            </div>
-          )}
-          {typeof vehicle.orientativePrice === 'number' && (
-            <div className="text-right">
-              <span className="block text-[10px] font-bold text-[#5B636B]">
-                Orientativo SHITBID
-              </span>
-              <span className="font-extrabold text-[#111315] tabular-nums">
-                {formatEuro(vehicle.orientativePrice)}
-              </span>
-            </div>
-          )}
-        </div>
-      )}
-
       {/* CTA principal + favorito */}
       <div className="space-y-2">
         {vehicle.auctionStatus === 'upcoming' ? (
@@ -828,11 +908,25 @@ export const VehicleDetailScreen: React.FC<VehicleDetailScreenProps> = ({
         ) : (
           <button
             type="button"
-            onClick={onBidClick}
-            className="w-full h-12 px-4 rounded-xl bg-[#00B5C2] hover:bg-[#00A4B0] active:scale-[0.985] text-white font-extrabold text-sm tracking-wide flex items-center justify-center gap-2 shadow-[0_6px_16px_rgba(0,181,194,0.28)] transition-all cursor-pointer"
+            data-bid-cta="true"
+            data-bid-vehicle-id={vehicle.id}
+            data-bid-variant={isMobileVariant ? 'mobile' : 'desktop'}
+            disabled={isAuctionEnded}
+            onClick={() => {
+              if (isAuctionEnded) return;
+              onBidClick(vehicle.id);
+            }}
+            className={`w-full h-12 px-4 rounded-xl font-extrabold text-sm tracking-wide flex items-center justify-center gap-2 transition-all ${
+              isAuctionEnded
+                ? 'bg-[#E5EAEF] text-[#7A848E] cursor-not-allowed'
+                : 'bg-[#00B5C2] hover:bg-[#00A4B0] active:scale-[0.985] text-white shadow-[0_6px_16px_rgba(0,181,194,0.28)] cursor-pointer'
+            }`}
           >
-            <Gavel className="w-4 h-4 text-white" strokeWidth={2.4} />
-            Pujar por este vehículo
+            <Gavel
+              className={`w-4 h-4 ${isAuctionEnded ? 'text-[#7A848E]' : 'text-white'}`}
+              strokeWidth={2.4}
+            />
+            {isAuctionEnded ? 'Subasta finalizada' : 'Pujar por este vehículo'}
           </button>
         )}
 
@@ -940,6 +1034,7 @@ export const VehicleDetailScreen: React.FC<VehicleDetailScreenProps> = ({
 
   return (
     <section
+      ref={sectionRef}
       aria-label={`Ficha completa de subasta de ${vehicle.name}`}
       className="py-3 sm:py-5 max-w-6xl mx-auto"
     >

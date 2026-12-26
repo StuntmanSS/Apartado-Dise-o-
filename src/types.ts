@@ -1,6 +1,7 @@
 export type ScreenId =
   | 'home'
   | 'favorites'
+  | 'discover-match'
   | 'publish'
   | 'publish-category'
   | 'publish-intro'

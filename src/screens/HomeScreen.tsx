@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { Vehicle } from '../types';
 import { VehicleCard } from '../components/VehicleCard';
+import { AuctionScheduleMap } from '../utils/auctionProgress';
 import {
   applyHomeFilters,
   countActiveHomeFilters,
@@ -12,6 +13,8 @@ import {
 interface HomeScreenProps {
   vehicles: Vehicle[];
   remainingByVehicle: Record<string, number>;
+  auctionSchedules: AuctionScheduleMap;
+  nowMs: number;
   favoriteIds: string[];
   filters: HomeFiltersState;
   isFiltersOpen: boolean;
@@ -21,11 +24,14 @@ interface HomeScreenProps {
   onClearFilters: () => void;
   onToggleFavorite: (vehicleId: string) => void;
   onOpenVehicle: (vehicleId: string) => void;
+  onBidClick: (vehicleId: string) => void;
 }
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({
   vehicles,
   remainingByVehicle,
+  auctionSchedules,
+  nowMs,
   favoriteIds,
   filters,
   isFiltersOpen,
@@ -35,6 +41,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onClearFilters,
   onToggleFavorite,
   onOpenVehicle,
+  onBidClick,
 }) => {
   const displayedVehicles = useMemo(
     () => applyHomeFilters(vehicles, filters, remainingByVehicle),
@@ -114,9 +121,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               remainingSeconds={
                 remainingByVehicle[vehicle.id] ?? vehicle.initialRemainingSeconds
               }
+              schedule={auctionSchedules[vehicle.id]}
+              nowMs={nowMs}
               isFavorite={favoriteIds.includes(vehicle.id)}
               onToggleFavorite={onToggleFavorite}
               onOpenVehicle={onOpenVehicle}
+              onBidClick={onBidClick}
             />
           ))}
         </div>

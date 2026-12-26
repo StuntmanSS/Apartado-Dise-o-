@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Gavel, ShieldCheck, X } from 'lucide-react';
 import {
   AdminSubmission,
   DemoUser,
@@ -7,7 +8,7 @@ import {
   ScreenId,
   VerificationStatus,
 } from './types';
-import { INITIAL_VEHICLES } from './data/vehicles';
+import { formatEuro, INITIAL_VEHICLES } from './data/vehicles';
 import {
   createEmptyPublishDraft,
   createSeedAdminSubmission,
@@ -42,6 +43,10 @@ import { LoginPromptModal } from './components/LoginPromptModal';
 import { VerificationGateModal } from './components/publish/VerificationGateModal';
 import { HomeScreen } from './screens/HomeScreen';
 import { FavoritesScreen } from './screens/FavoritesScreen';
+import {
+  DiscoverMatchScreen,
+  MatchActionResult,
+} from './screens/DiscoverMatchScreen';
 import { SearchScreen } from './screens/SearchScreen';
 import { VehicleDetailScreen } from './screens/VehicleDetailScreen';
 import { BidsScreen } from './screens/BidsScreen';
@@ -68,9 +73,38 @@ import {
   receiveParticipantPdfReceipt,
   verifyFinalPriceIntegrity,
 } from './utils/adjudicationEngine';
+import {
+  addVehicleToUserFavoritesSynced,
+  FavoritesByUserMap,
+  getUserFavoriteIds,
+  getUserRejectedIds,
+  isVehicleEligibleForMatchDiscovery,
+  loadFavoritesByUserMap,
+  loadRejectedByUserMap,
+  RejectedByUserMap,
+  rejectVehicleInMatchSynced,
+  saveFavoritesByUserMap,
+  saveRejectedByUserMap,
+  toggleVehicleUserFavoriteSynced,
+  UserMatchFavoritesState,
+} from './utils/matchDiscovery';
+import {
+  applyAuthoritativeAuctionEndTimeUpdate,
+  AUCTION_END_TIME_UPDATE_EVENT,
+  AuctionScheduleMap,
+  AuthoritativeEndTimeUpdate,
+  buildInitialAuctionSchedules,
+  deriveRemainingSecondsMap,
+  evaluateBidAccess,
+  loadPersistedAuctionSchedules,
+  savePersistedAuctionSchedules,
+} from './utils/auctionProgress';
+import {
+  canOpenBidShortcut,
+  PendingBidScrollIntent,
+} from './utils/bidShortcutNavigation';
 
 const STORAGE_USER_KEY = 'shitbid_proto_user_v1';
-const STORAGE_FAVORITES_KEY = 'shitbid_proto_favorites_v1';
 const STORAGE_DRAFT_KEY = 'shitbid_proto_draft_v1';
 const STORAGE_SUBMISSIONS_KEY = 'shitbid_proto_submissions_v1';
 const STORAGE_ADJUDICATION_LEGACY_KEY = 'shitbid_proto_adjudication_v2';
@@ -86,6 +120,7 @@ const DEFAULT_DEMO_USER: DemoUser = {
 
 const PRIVATE_SCREENS: ScreenId[] = [
   'favorites',
+  'discover-match',
   'publish',
   'publish-category',
   'publish-intro',
@@ -99,6 +134,7 @@ const PRIVATE_SCREENS: ScreenId[] = [
 type PendingIntent =
   | { type: 'navigate'; screen: ScreenId }
   | { type: 'favorite'; vehicleId: string }
+  | { type: 'bid'; vehicleId: string }
   | { type: 'start-publish'; forceNew: boolean }
   | null;
 
@@ -127,17 +163,10 @@ function loadStoredUser(): DemoUser | null {
   }
 }
 
-function loadStoredFavorites(): string[] {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_FAVORITES_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed)
-      ? parsed.filter((id): id is string => typeof id === 'string')
-      : [];
-  } catch {
-    return [];
-  }
+function loadStoredFavoritesByUser(
+  initialUserEmail?: string | null
+): FavoritesByUserMap {
+  return loadFavoritesByUserMap(initialUserEmail ?? DEFAULT_DEMO_USER.email);
 }
 
 function loadStoredDraft(): PublishDraft | null {
@@ -277,9 +306,15 @@ export default function App() {
   const [isAdminSession, setIsAdminSession] = useState<boolean>(() =>
     loadStoredAdminSession()
   );
-  const [favoriteIds, setFavoriteIds] = useState<string[]>(() =>
-    loadStoredFavorites()
+  const [favoritesByUser, setFavoritesByUser] = useState<FavoritesByUserMap>(
+    () => loadStoredFavoritesByUser(loadStoredUser()?.email)
   );
+  const [rejectedByUser, setRejectedByUser] = useState<RejectedByUserMap>(
+    () => loadRejectedByUserMap().map
+  );
+  const [matchPersistenceWarning, setMatchPersistenceWarning] = useState<
+    string | null
+  >(() => loadRejectedByUserMap().error);
   const [publishDraft, setPublishDraft] = useState<PublishDraft | null>(() =>
     loadStoredDraft()
   );
@@ -330,37 +365,83 @@ export default function App() {
   const [authModalReason, setAuthModalReason] = useState<string | null>(null);
   const [pendingIntent, setPendingIntent] = useState<PendingIntent>(null);
   const [showVerificationGate, setShowVerificationGate] = useState(false);
+  const [verificationGateContext, setVerificationGateContext] = useState<
+    'publish' | 'bid'
+  >('publish');
+  const [verificationGateVehicleName, setVerificationGateVehicleName] =
+    useState<string | undefined>(undefined);
+  const [preparedBidVehicleId, setPreparedBidVehicleId] = useState<
+    string | null
+  >(null);
+  const [pendingBidScrollIntent, setPendingBidScrollIntent] =
+    useState<PendingBidScrollIntent | null>(null);
+  const bidScrollRequestSeqRef = useRef<number>(0);
   const [pendingPublishForceNew, setPendingPublishForceNew] = useState(false);
 
-  const [remainingByVehicle, setRemainingByVehicle] = useState<
-    Record<string, number>
-  >(() => {
-    const initial: Record<string, number> = {};
-    for (const vehicle of INITIAL_VEHICLES) {
-      initial[vehicle.id] =
-        vehicle.auctionStatus === 'upcoming'
-          ? vehicle.startsInSeconds ?? vehicle.initialRemainingSeconds
-          : vehicle.initialRemainingSeconds;
-    }
-    return initial;
-  });
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [auctionSchedules, setAuctionSchedules] = useState<AuctionScheduleMap>(
+    () =>
+      buildInitialAuctionSchedules(
+        INITIAL_VEHICLES,
+        Date.now(),
+        loadPersistedAuctionSchedules()
+      )
+  );
+
+  const remainingByVehicle = useMemo(
+    () => deriveRemainingSecondsMap(INITIAL_VEHICLES, auctionSchedules, nowMs),
+    [auctionSchedules, nowMs]
+  );
 
   const isAuthenticated = user !== null;
 
-  // Cuenta atrás funcional en directo cada segundo
+  // Reloj en tiempo real cada segundo sincronizado con fechas efectivas de inicio y cierre
   useEffect(() => {
     const interval = window.setInterval(() => {
-      setRemainingByVehicle((prev) => {
-        const next: Record<string, number> = {};
-        for (const key of Object.keys(prev)) {
-          next[key] = prev[key] > 0 ? prev[key] - 1 : 0;
-        }
-        return next;
-      });
+      setNowMs(Date.now());
     }, 1000);
 
     return () => window.clearInterval(interval);
   }, []);
+
+  // Persistencia local del calendario efectivo de subastas (conserva ampliaciones tras recarga)
+  useEffect(() => {
+    savePersistedAuctionSchedules(auctionSchedules);
+  }, [auctionSchedules]);
+
+  // Escucha únicamente actualizaciones autoritativas de fecha de cierre efectiva (nunca por clic en PUJAR ni pujas rechazadas)
+  useEffect(() => {
+    const handleAuthoritativeUpdate = (event: Event) => {
+      const detail = (event as CustomEvent<AuthoritativeEndTimeUpdate>).detail;
+      if (!detail || typeof detail.vehicleId !== 'string') return;
+      const updateNowMs = Date.now();
+      setAuctionSchedules((prev) => {
+        const res = applyAuthoritativeAuctionEndTimeUpdate(
+          prev,
+          detail,
+          updateNowMs
+        );
+        return res.updated ? res.map : prev;
+      });
+    };
+
+    window.addEventListener(
+      AUCTION_END_TIME_UPDATE_EVENT,
+      handleAuthoritativeUpdate
+    );
+    return () =>
+      window.removeEventListener(
+        AUCTION_END_TIME_UPDATE_EVENT,
+        handleAuthoritativeUpdate
+      );
+  }, []);
+
+  // Cancelación automática de cualquier desplazamiento pendiente si se sale de la ficha individual
+  useEffect(() => {
+    if (activeScreen !== 'vehicle-detail') {
+      setPendingBidScrollIntent(null);
+    }
+  }, [activeScreen]);
 
   // Sincronizar enlace directo ?vehiculo=<id> al abrir o salir de una ficha
   useEffect(() => {
@@ -393,17 +474,10 @@ export default function App() {
     }
   }, [user]);
 
-  // Persistencia local simulada para favoritos
+  // Persistencia local por usuario para favoritos
   useEffect(() => {
-    try {
-      window.localStorage.setItem(
-        STORAGE_FAVORITES_KEY,
-        JSON.stringify(favoriteIds)
-      );
-    } catch {
-      // Ignorar errores de almacenamiento local
-    }
-  }, [favoriteIds]);
+    saveFavoritesByUserMap(favoritesByUser);
+  }, [favoritesByUser]);
 
   // Persistencia local simulada para borrador
   useEffect(() => {
@@ -586,13 +660,20 @@ export default function App() {
     };
   };
 
-  const navigateTo = (target: ScreenId) => {
+  const navigateTo = (
+    target: ScreenId,
+    options?: { preserveBidScrollIntent?: boolean }
+  ) => {
+    if (!(options?.preserveBidScrollIntent && target === 'vehicle-detail')) {
+      setPendingBidScrollIntent(null);
+    }
     setPreviousScreen(activeScreen);
     setActiveScreen(target);
     window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
   const goHome = () => {
+    setPendingBidScrollIntent(null);
     if (activeScreen === 'home') return;
     setActiveScreen('home');
     setPreviousScreen('home');
@@ -607,6 +688,8 @@ export default function App() {
   const enterPublishFlow = (currentUser: DemoUser, forceNew: boolean) => {
     if (currentUser.verificationStatus !== 'verified') {
       setPendingPublishForceNew(forceNew);
+      setVerificationGateContext('publish');
+      setVerificationGateVehicleName(undefined);
       setShowVerificationGate(true);
       return;
     }
@@ -642,12 +725,25 @@ export default function App() {
     }
 
     if (intent.type === 'favorite') {
-      setFavoriteIds((prev) =>
-        prev.includes(intent.vehicleId) ? prev : [...prev, intent.vehicleId]
+      const nextState = addVehicleToUserFavoritesSynced(
+        { favoritesByUser, rejectedByUser },
+        loggedUser.email,
+        intent.vehicleId
       );
+      commitSyncedMatchFavorites(nextState);
       if (activeScreen === 'login') {
         setActiveScreen(previousScreen === 'login' ? 'home' : previousScreen);
       }
+      return;
+    }
+
+    if (intent.type === 'bid') {
+      // Conservar siempre el vehicleId exacto y mantener al usuario en la ficha individual
+      setSelectedVehicleId(intent.vehicleId);
+      if (activeScreen === 'login') {
+        setActiveScreen('vehicle-detail');
+      }
+      handleDetailBidAction(intent.vehicleId, loggedUser);
       return;
     }
 
@@ -662,8 +758,30 @@ export default function App() {
     }
   };
 
+  const commitSyncedMatchFavorites = (
+    nextState: UserMatchFavoritesState
+  ): { ok: boolean; error: string | null } => {
+    setFavoritesByUser(nextState.favoritesByUser);
+    setRejectedByUser(nextState.rejectedByUser);
+
+    const favSaved = saveFavoritesByUserMap(nextState.favoritesByUser);
+    const rejSaved = saveRejectedByUserMap(nextState.rejectedByUser);
+
+    if (!favSaved.ok) {
+      setMatchPersistenceWarning(favSaved.error);
+      return favSaved;
+    }
+    if (!rejSaved.ok) {
+      setMatchPersistenceWarning(rejSaved.error);
+      return rejSaved;
+    }
+
+    setMatchPersistenceWarning(null);
+    return { ok: true, error: null };
+  };
+
   const handleToggleFavorite = (vehicleId: string) => {
-    if (!isAuthenticated) {
+    if (!isAuthenticated || !user) {
       requireAuth(
         'Inicia sesión para guardar vehículos en tus favoritos y consultarlos cuando quieras.',
         { type: 'favorite', vehicleId }
@@ -671,11 +789,77 @@ export default function App() {
       return;
     }
 
-    setFavoriteIds((prev) =>
-      prev.includes(vehicleId)
-        ? prev.filter((id) => id !== vehicleId)
-        : [...prev, vehicleId]
+    const { nextState } = toggleVehicleUserFavoriteSynced(
+      { favoritesByUser, rejectedByUser },
+      user.email,
+      vehicleId
     );
+    commitSyncedMatchFavorites(nextState);
+  };
+
+  const adjudicatedVehicleKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const c of adjudicationCases) {
+      if (c.vehicleId?.trim()) keys.add(c.vehicleId.trim().toLowerCase());
+      if (c.auctionId?.trim()) keys.add(c.auctionId.trim().toLowerCase());
+    }
+    return keys;
+  }, [adjudicationCases]);
+
+  const handleAcceptMatchVehicle = (vehicleId: string): MatchActionResult => {
+    if (!isAuthenticated || !user) {
+      return {
+        ok: false,
+        error: 'Debes iniciar sesión para guardar vehículos en tus favoritos.',
+      };
+    }
+
+    const realVehicle = publicVehicles.find((v) => v.id === vehicleId);
+    if (
+      !realVehicle ||
+      !isVehicleEligibleForMatchDiscovery(
+        realVehicle,
+        remainingByVehicle,
+        adjudicatedVehicleKeys
+      )
+    ) {
+      return {
+        ok: false,
+        error:
+          'Este vehículo ya no está disponible en una subasta activa y no se puede añadir desde descubrimiento.',
+      };
+    }
+
+    const nextState = addVehicleToUserFavoritesSynced(
+      { favoritesByUser, rejectedByUser },
+      user.email,
+      vehicleId
+    );
+    const saved = commitSyncedMatchFavorites(nextState);
+    if (!saved.ok) {
+      return { ok: false, error: saved.error ?? undefined };
+    }
+    return { ok: true };
+  };
+
+  const handleRejectMatchVehicle = (vehicleId: string): MatchActionResult => {
+    if (!isAuthenticated || !user) {
+      return {
+        ok: false,
+        error: 'Debes iniciar sesión para registrar tus descartes personales.',
+      };
+    }
+
+    const nextState = rejectVehicleInMatchSynced(
+      { favoritesByUser, rejectedByUser },
+      user.email,
+      vehicleId
+    );
+    const saved = commitSyncedMatchFavorites(nextState);
+    if (!saved.ok) {
+      return { ok: false, error: saved.error ?? undefined };
+    }
+    return { ok: true };
   };
 
   const handleAddVehicleAction = (forceNew: boolean) => {
@@ -724,19 +908,82 @@ export default function App() {
   };
 
   const handleOpenVehicle = (vehicleId: string) => {
+    setPendingBidScrollIntent(null);
     setSelectedVehicleId(vehicleId);
     navigateTo('vehicle-detail');
   };
 
-  const handleBidClick = () => {
-    if (!isAuthenticated) {
+  /**
+   * PRIMER BOTÓN (PUJAR en tarjetas de portada, favoritos y buscador):
+   * Acceso directo al vehículo exacto (vehicle.id) con desplazamiento automático suave
+   * hasta el botón real «Pujar por este vehículo» dentro de la ficha individual.
+   */
+  const handleCardBidShortcut = (vehicleId: string) => {
+    const targetVehicle = publicVehicles.find((v) => v.id === vehicleId);
+    if (!targetVehicle) return;
+
+    const currentRemaining =
+      remainingByVehicle[vehicleId] ?? targetVehicle.initialRemainingSeconds;
+    if (!canOpenBidShortcut(targetVehicle, currentRemaining)) {
+      return;
+    }
+
+    bidScrollRequestSeqRef.current += 1;
+    setSelectedVehicleId(vehicleId);
+    setPendingBidScrollIntent({
+      vehicleId,
+      requestId: bidScrollRequestSeqRef.current,
+    });
+    navigateTo('vehicle-detail', { preserveBidScrollIntent: true });
+  };
+
+  /**
+   * SEGUNDO BOTÓN («Pujar por este vehículo» dentro de la ficha individual):
+   * Punto de entrada real al control de acceso para pujar:
+   * 1) Subasta activa y disponible (ni próximamente ni finalizada).
+   * 2) Sesión iniciada (si es visitante, conserva la intención + vehicle.id).
+   * 3) Identidad verificada y aprobada ('verified', sin autoverificación).
+   *
+   * No crea páginas provisionales ni redirige a «Mis pujas» ni simula pujas.
+   * Deja preparado el acceso con vehicle.id exacto para la futura página individual de puja.
+   */
+  const handleDetailBidAction = (
+    vehicleId: string,
+    overrideUser?: DemoUser | null
+  ) => {
+    const targetVehicle = publicVehicles.find((v) => v.id === vehicleId);
+    if (!targetVehicle) return;
+
+    const currentUser = overrideUser !== undefined ? overrideUser : user;
+    const currentRemaining =
+      remainingByVehicle[vehicleId] ?? targetVehicle.initialRemainingSeconds;
+
+    const decision = evaluateBidAccess({
+      user: currentUser,
+      vehicle: targetVehicle,
+      remainingSeconds: currentRemaining,
+    });
+
+    if (decision.status === 'auction_unavailable') {
+      return;
+    }
+
+    if (decision.status === 'requires_auth') {
       requireAuth(
-        'Inicia sesión para poder pujar por este vehículo en SHITBID AUTOSUBASTAS.',
-        { type: 'navigate', screen: 'bid-pending' }
+        `Inicia sesión para poder pujar por ${targetVehicle.name} en SHITBID AUTOSUBASTAS.`,
+        { type: 'bid', vehicleId }
       );
       return;
     }
-    navigateTo('bid-pending');
+
+    if (decision.status === 'requires_verification') {
+      setVerificationGateContext('bid');
+      setVerificationGateVehicleName(targetVehicle.name);
+      setShowVerificationGate(true);
+      return;
+    }
+
+    setPreparedBidVehicleId(decision.vehicleId);
   };
 
   const handleLoginSubmit = (email: string, keepSignedIn: boolean) => {
@@ -764,6 +1011,7 @@ export default function App() {
     setPendingIntent(null);
     setAuthModalReason(null);
     setShowVerificationGate(false);
+    setPreparedBidVehicleId(null);
     setActiveScreen('home');
     setPreviousScreen('home');
     window.scrollTo({ top: 0, behavior: 'auto' });
@@ -796,6 +1044,7 @@ export default function App() {
     } else {
       setUser(null);
       setShowVerificationGate(false);
+      setPreparedBidVehicleId(null);
       if (
         PRIVATE_SCREENS.includes(activeScreen) ||
         activeScreen === 'admin-review' ||
@@ -812,6 +1061,10 @@ export default function App() {
       return { ...prev, verificationStatus: status };
     });
 
+    if (status !== 'verified') {
+      setPreparedBidVehicleId(null);
+    }
+
     if (
       status !== 'verified' &&
       (activeScreen === 'publish-category' ||
@@ -819,6 +1072,8 @@ export default function App() {
         activeScreen === 'publish-wizard')
     ) {
       setActiveScreen('profile');
+      setVerificationGateContext('publish');
+      setVerificationGateVehicleName(undefined);
       setShowVerificationGate(true);
     }
   };
@@ -1133,7 +1388,14 @@ export default function App() {
     publicVehicles.find((v) => v.id === selectedVehicleId) ??
     publicVehicles[0];
 
-  const visibleFavorites = isAuthenticated ? favoriteIds : [];
+  const visibleFavorites = useMemo(
+    () => (isAuthenticated && user ? getUserFavoriteIds(favoritesByUser, user.email) : []),
+    [isAuthenticated, user, favoritesByUser]
+  );
+  const currentUserRejectedIds = useMemo(
+    () => (user ? getUserRejectedIds(rejectedByUser, user.email) : []),
+    [rejectedByUser, user]
+  );
   const lastSubmission =
     submissions.find((s) => s.id === lastSubmittedId) ?? submissions[0] ?? null;
 
@@ -1216,6 +1478,8 @@ export default function App() {
           <HomeScreen
             vehicles={publicVehicles}
             remainingByVehicle={remainingByVehicle}
+            auctionSchedules={auctionSchedules}
+            nowMs={nowMs}
             favoriteIds={visibleFavorites}
             filters={homeFilters}
             isFiltersOpen={isFiltersOpen}
@@ -1225,6 +1489,7 @@ export default function App() {
             onClearFilters={() => setHomeFilters(DEFAULT_HOME_FILTERS)}
             onToggleFavorite={handleToggleFavorite}
             onOpenVehicle={handleOpenVehicle}
+            onBidClick={handleCardBidShortcut}
           />
         )}
 
@@ -1232,10 +1497,30 @@ export default function App() {
           <FavoritesScreen
             vehicles={publicVehicles}
             remainingByVehicle={remainingByVehicle}
+            auctionSchedules={auctionSchedules}
+            nowMs={nowMs}
             favoriteIds={visibleFavorites}
             onToggleFavorite={handleToggleFavorite}
             onOpenVehicle={handleOpenVehicle}
-            onBackHome={goHome}
+            onBidClick={handleCardBidShortcut}
+            onOpenDiscoverMatch={() => navigateTo('discover-match')}
+          />
+        )}
+
+        {activeScreen === 'discover-match' && isAuthenticated && (
+          <DiscoverMatchScreen
+            vehicles={publicVehicles}
+            remainingByVehicle={remainingByVehicle}
+            favoriteIds={visibleFavorites}
+            rejectedIds={currentUserRejectedIds}
+            adjudicatedKeys={adjudicatedVehicleKeys}
+            persistenceWarning={matchPersistenceWarning}
+            onAcceptVehicle={handleAcceptMatchVehicle}
+            onRejectVehicle={handleRejectMatchVehicle}
+            onOpenVehicle={handleOpenVehicle}
+            onOpenFavorites={() => navigateTo('favorites')}
+            onBackToCatalog={goHome}
+            onBack={() => navigateTo('favorites')}
           />
         )}
 
@@ -1246,6 +1531,7 @@ export default function App() {
             vehicles={publicVehicles}
             remainingByVehicle={remainingByVehicle}
             onSelectVehicle={handleOpenVehicle}
+            onBidClick={handleCardBidShortcut}
           />
         )}
 
@@ -1257,12 +1543,21 @@ export default function App() {
               selectedVehicle.initialRemainingSeconds
             }
             isFavorite={visibleFavorites.includes(selectedVehicle.id)}
+            pendingBidScrollIntent={pendingBidScrollIntent}
+            onBidScrollHandled={(requestId) =>
+              setPendingBidScrollIntent((prev) =>
+                prev && prev.requestId === requestId ? null : prev
+              )
+            }
             onToggleFavorite={handleToggleFavorite}
-            onBidClick={handleBidClick}
+            onBidClick={(vehicleId) => handleDetailBidAction(vehicleId)}
             onBack={() => {
+              setPendingBidScrollIntent(null);
               if (
                 previousScreen === 'search' ||
-                (previousScreen === 'favorites' && isAuthenticated)
+                ((previousScreen === 'favorites' ||
+                  previousScreen === 'discover-match') &&
+                  isAuthenticated)
               ) {
                 setActiveScreen(previousScreen);
               } else {
@@ -1419,6 +1714,8 @@ export default function App() {
             onResumeDraft={() => {
               if (user.verificationStatus !== 'verified') {
                 setPendingPublishForceNew(false);
+                setVerificationGateContext('publish');
+                setVerificationGateVehicleName(undefined);
                 setShowVerificationGate(true);
                 return;
               }
@@ -1518,9 +1815,113 @@ export default function App() {
       <VerificationGateModal
         isOpen={showVerificationGate}
         verificationStatus={user?.verificationStatus ?? 'unverified'}
+        context={verificationGateContext}
+        vehicleName={verificationGateVehicleName}
         onClose={() => setShowVerificationGate(false)}
         onSimulateVerified={handleSimulateVerifiedFromGate}
+        onGoToVerification={() => {
+          setShowVerificationGate(false);
+          navigateTo('profile');
+        }}
       />
+
+      {/* Punto de entrada preparado para la futura página individual de puja (solo usuarios verificados) */}
+      {(() => {
+        const preparedVehicle = preparedBidVehicleId
+          ? publicVehicles.find((v) => v.id === preparedBidVehicleId) ?? null
+          : null;
+        if (!preparedVehicle || !user || user.verificationStatus !== 'verified') {
+          return null;
+        }
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="prepared-bid-modal-title"
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-[2px] p-3 sm:p-4"
+            onClick={() => setPreparedBidVehicleId(null)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md bg-white rounded-[24px] p-5 sm:p-6 shadow-2xl"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="w-12 h-12 rounded-2xl bg-[#E6F8F9] text-[#008F9C] flex items-center justify-center shrink-0">
+                  <ShieldCheck className="w-6 h-6" strokeWidth={2.3} />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPreparedBidVehicleId(null)}
+                  aria-label="Cerrar aviso"
+                  className="min-w-[40px] min-h-[40px] -mt-1 -mr-1 rounded-full flex items-center justify-center text-[#5B636B] hover:bg-[#F2F4F6] cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <h2
+                id="prepared-bid-modal-title"
+                className="mt-3.5 text-lg font-extrabold text-[#111315] leading-snug"
+              >
+                Acceso autorizado para pujar
+              </h2>
+
+              <p className="mt-2 text-sm text-[#4F5760] leading-relaxed">
+                Tu cuenta tiene sesión activa e identidad verificada para acceder a la página individual de puja de{' '}
+                <strong className="text-[#111315]">{preparedVehicle.name}</strong>{' '}
+                (puja actual: <strong className="text-[#008F9C]">{formatEuro(preparedVehicle.currentBid)}</strong>).
+              </p>
+
+              <div className="mt-4 rounded-xl bg-[#F4F6F8] border border-black/[0.06] p-3 text-xs text-[#525A62] leading-relaxed space-y-1">
+                <p>
+                  <strong className="text-[#111315]">Página individual pendiente de desarrollo:</strong>{' '}
+                  el enlace específico para el vehículo <span className="font-mono font-bold">{preparedVehicle.id}</span> queda preparado, sin redirigir a «Mis pujas» ni inventar una ruta falsa.
+                </p>
+                <p>
+                  Esta acción no ha registrado ninguna puja ni ha alterado el tiempo de cierre de la subasta.
+                </p>
+              </div>
+
+              <div className="mt-5 flex flex-col gap-2.5">
+                {!(
+                  activeScreen === 'vehicle-detail' &&
+                  selectedVehicleId === preparedVehicle.id
+                ) ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetId = preparedVehicle.id;
+                        setPreparedBidVehicleId(null);
+                        handleOpenVehicle(targetId);
+                      }}
+                      className="w-full h-11 rounded-xl bg-[#00A8B5] hover:bg-[#0094A0] text-white font-extrabold text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <Gavel className="w-4 h-4" strokeWidth={2.3} />
+                      <span>Ver ficha del vehículo</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPreparedBidVehicleId(null)}
+                      className="w-full h-10 rounded-xl bg-[#EEF2F5] hover:bg-[#E1E7EC] text-[#111315] font-bold text-sm transition-colors cursor-pointer"
+                    >
+                      Cerrar
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setPreparedBidVehicleId(null)}
+                    className="w-full h-11 rounded-xl bg-[#00A8B5] hover:bg-[#0094A0] text-white font-extrabold text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  >
+                    <span>Entendido</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
